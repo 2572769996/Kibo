@@ -483,6 +483,11 @@ struct RenderBridge::State {
         bool pressed{}, close_pressed{};
         {
             ExclusiveLock guard(shortcut_lock);
+            // 紧急放行：End 键走物理采样，游戏已经不吃按键时仍然有效。
+            static bool end_down{};
+            const bool end_now = (GetAsyncKeyState(VK_END) & 0x8000) != 0;
+            if (end_now && !end_down && !OwnsInput()) menu_input::Panic();
+            end_down = end_now;
             const auto binding = MenuBinding();
             auto frame = hotkeys::ReadShortcutFrame(window.load(std::memory_order_acquire), binding);
             menu_focused.store(frame.active, std::memory_order_relaxed);

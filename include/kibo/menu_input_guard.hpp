@@ -10,5 +10,6 @@ void RequestRestore() noexcept;
 // All managed/native game operations and hook lifecycle run on Game.
 bool Tick(const Il2cpp& api, bool blocked, std::string& error);
 bool Stop(std::string& error);
+void Panic() noexcept;
 bool Blocked() noexcept;
 }

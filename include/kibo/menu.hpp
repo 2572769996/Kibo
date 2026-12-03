@@ -36,8 +36,8 @@ inline constexpr ImU32 muted = IM_COL32(92, 100, 120, 255);
 
 enum class Font { Small, Body, Heading, Large };
 inline constexpr std::array<float, 4> font_sizes{13, 16, 18, 22};
-inline constexpr const char* pages[]{"战斗", "自由移动", "视觉", "皮肤", "角色", "剧情", "传送", "世界", "家园", "设置"};
-inline constexpr int icons[]{1, 2, 3, 8, 0, 7, 4, 5, 4, 6};
+inline constexpr const char* pages[]{"战斗", "自由移动", "视觉", "皮肤", "角色", "剧情", "捕捉", "传送", "世界", "家园", "设置"};
+inline constexpr int icons[]{1, 2, 3, 8, 0, 7, 6, 4, 5, 4, 6};
 inline ImVec2 InlineBindingSize(std::string_view id) {
     if (id == "battle.forceOutBattle" || id == "battle.duelWin") return {72, 32};
     if (id == "story.storySkip" || id == "story.storySkipAll" || id == "story.skipGuide" || id == "story.storyUnstuck") return {78, 32};
