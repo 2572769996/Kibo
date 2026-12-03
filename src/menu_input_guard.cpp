@@ -35,11 +35,12 @@ struct State {
     std::atomic_uint callbacks{};
     DWORD internal_slot{TLS_OUT_OF_INDEXES}, force_slot{TLS_OUT_OF_INDEXES};
     int unlocked_mode{};
+    ULONGLONG restore_deadline{};
     bool bindings{}, installed{}, stopping{}, player_disabled{};
 };
 // Stable native storage outlives disabled callbacks, including a retrying Stop.
 State state;
-std::atomic_bool requested{};
+std::atomic_bool requested{}, restore_requested{};
 // The existing mapper does not initialize PE static TLS. Dynamic Win32 slots
 // preserve per-thread reentry state without introducing a .tls directory.
 ULONG_PTR DepthOf(DWORD slot) noexcept {
@@ -322,20 +323,27 @@ void Restore() {
 }
 
 void Request(bool blocked) noexcept { requested.store(blocked, std::memory_order_release); }
+void RequestRestore() noexcept { restore_requested.store(true, std::memory_order_release); }
 bool Blocked() noexcept { return requested.load(std::memory_order_acquire) || state.applied.load(std::memory_order_acquire); }
 bool Tick(const Il2cpp& api, bool blocked, std::string& error) {
     error.clear();
     if (!api.IsGameThread()) { error = "Menu input guard requires Game thread"; return false; }
+    const bool expedite = restore_requested.exchange(false, std::memory_order_acq_rel);
+    if (state.stopping) return Stop(error);
     Request(blocked);
     state.api = &api;
     try {
-        // Allow pending restoration even if hook cleanup was interrupted.
         if (!blocked) {
             if (state.applied.load() || state.force_saved.load() || state.lock_saved.load() ||
-                state.visible_saved.load() || state.player_saved.load()) Restore();
+                state.visible_saved.load() || state.player_saved.load()) {
+                if (!state.restore_deadline) state.restore_deadline = GetTickCount64() + 1000;
+                if (expedite || state.restore_deadline <= GetTickCount64()) return Stop(error);
+                Restore();
+            }
+            state.restore_deadline = 0;
             return true;
         }
-        if (state.stopping) { error = "Menu input cleanup is pending"; return false; }
+        state.restore_deadline = 0;
         if (!state.bindings) Resolve(api);
         if (!state.installed) Install();
         for (auto& slot : state.slots) Require(slot.hook.Healthy(), slot.hook.CoverageError());
@@ -359,12 +367,14 @@ bool Stop(std::string& error) {
     if (!state.api->IsGameThread()) { error = "Menu input cleanup requires Game thread"; return false; }
     state.stopping = true;
     try {
-        Restore();
+        // Stop new interceptions and drain callbacks before restoring game state.
+        // Keep the trampolines alive if restoration has to be retried.
         bool disabled = true;
         for (auto& slot : state.slots) { std::string why; if (!slot.hook.Disable(why)) { disabled = false; error += why + "; "; } }
         for (auto* hook : {&state.lock_hook, &state.visible_hook}) { std::string why; if (!hook->Disable(why)) { disabled = false; error += why + "; "; } }
         if (!disabled) return false;
         if (state.callbacks.load(std::memory_order_acquire)) { error = "Menu input callbacks are draining"; return false; }
+        Restore();
         for (auto& slot : state.slots) if (!slot.hook.Remove(error)) return false;
         if (!state.lock_hook.Remove(error) || !state.visible_hook.Remove(error)) return false;
         for (auto* slot : {&state.internal_slot, &state.force_slot}) {
@@ -375,6 +385,7 @@ bool Stop(std::string& error) {
         }
         for (auto& slot : state.slots) { slot.method = nullptr; slot.original = nullptr; }
         state.bindings = state.installed = state.stopping = false;
+        state.restore_deadline = 0;
         state.api = nullptr;
         return true;
     } catch (const std::exception& exception) { error = exception.what(); return false; }

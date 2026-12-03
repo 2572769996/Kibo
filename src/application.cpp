@@ -155,7 +155,7 @@ struct Application::Impl {
             if (feature.at("kind") == "toggle" || feature.at("kind") == "action") {
                 const auto prefix = "hotkey." + id;
                 const auto key = feature.value("key", "");
-                desired.emplace(prefix + ".vk", key == "mapTeleport" ? 84.0 : (key == "menu" ? 45.0 : 0.0));
+                desired.emplace(prefix + ".vk", key == "mapTeleport" ? 84.0 : (key == "menu" ? static_cast<double>(hotkeys::default_menu_key) : 0.0));
                 desired.emplace(prefix + ".mod", 0.0);
                 desired.emplace(prefix + ".hold", false);
                 hotkey_states.emplace(id, hotkeys::State{});

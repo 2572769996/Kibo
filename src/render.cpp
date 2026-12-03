@@ -219,8 +219,8 @@ struct RenderBridge::State {
     unsigned in_flight{}; // routing_lock
     std::atomic_bool enabled{}, ready{}, menu{true}, game_posted{}, destroyed{};
     std::atomic<HWND> window{};
-    std::atomic_uint menu_binding{VK_INSERT};
-    hotkeys::ShortcutState menu_shortcut; // shortcut_lock, Worker and Present.
+    std::atomic_uint menu_binding{hotkeys::default_menu_key};
+    hotkeys::ShortcutState menu_shortcut, menu_close_shortcut; // shortcut_lock, Worker and Present.
     std::atomic_bool menu_request{};
     bool owner_menu{}, owns_capture{}; // Window owner thread only.
     std::array<bool, 256> game_keys{}, menu_keys{};
@@ -480,15 +480,21 @@ struct RenderBridge::State {
 
     void PollMenu() noexcept {
         if (!enabled.load(std::memory_order_acquire) || destroyed.load(std::memory_order_acquire)) return;
-        bool pressed{};
+        bool pressed{}, close_pressed{};
         {
             ExclusiveLock guard(shortcut_lock);
             const auto binding = MenuBinding();
-            const auto frame = hotkeys::ReadShortcutFrame(window.load(std::memory_order_acquire), binding);
+            auto frame = hotkeys::ReadShortcutFrame(window.load(std::memory_order_acquire), binding);
             menu_focused.store(frame.active, std::memory_order_relaxed);
-            pressed = hotkeys::ShortcutPressed(binding, menu_shortcut, frame, hotkeys::Capturing());
+            const bool capturing = hotkeys::Capturing();
+            pressed = hotkeys::ShortcutPressed(binding, menu_shortcut, frame, capturing);
+            constexpr hotkeys::Binding close_binding{VK_END};
+            if (binding.vk != VK_END) frame.down[VK_END] = (GetAsyncKeyState(VK_END) & 0x8000) != 0;
+            close_pressed = hotkeys::ShortcutPressed(close_binding, menu_close_shortcut, frame, capturing);
         }
-        if (pressed) ToggleMenu();
+        if (close_pressed && menu.load(std::memory_order_acquire)) SetMenu(false);
+        else if (pressed) ToggleMenu();
+        else if (close_pressed) menu_input::RequestRestore();
     }
 
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM key, LPARAM flags) noexcept {
