@@ -3,6 +3,7 @@
 #include "kibo/native_hooks.hpp"
 #include <array>
 #include <atomic>
+#include <exception>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -295,20 +296,28 @@ void CapturePlayer() {
     state.player_disabled = true;
 }
 void Restore() {
-    Internal own;
-    // Restore the game's latest request, preserving pre-existing cutscene/UI gates.
-    if (state.force_saved.load()) { ForceValue(state.desired_force.load()); state.force_saved.store(false); }
-    RestorePlayer();
-    if (state.lock_saved.load()) {
+    std::exception_ptr first_failure;
+    const auto attempt = [&](auto&& restore) {
+        try { restore(); }
+        catch (...) { if (!first_failure) first_failure = std::current_exception(); }
+    };
+    // Restore each part independently and keep unsuccessful steps pending for retry.
+    if (state.force_saved.load()) attempt([] {
+        Internal own;
+        ForceValue(state.desired_force.load());
+        state.force_saved.store(false);
+    });
+    attempt(RestorePlayer);
+    if (state.lock_saved.load()) attempt([] {
         state.set_lock(state.desired_lock.load());
         state.lock_saved.store(false);
-    }
-    if (state.visible_saved.load()) {
+    });
+    if (state.visible_saved.load()) attempt([] {
         state.set_visible(state.desired_visible.load());
         state.visible_saved.store(false);
-    }
-    if (state.applied.load()) state.reset_axes();
-    state.applied.store(false, std::memory_order_release);
+    });
+    if (state.applied.exchange(false, std::memory_order_acq_rel)) attempt([] { state.reset_axes(); });
+    if (first_failure) std::rethrow_exception(first_failure);
 }
 }
 
@@ -320,9 +329,13 @@ bool Tick(const Il2cpp& api, bool blocked, std::string& error) {
     Request(blocked);
     state.api = &api;
     try {
+        // Allow pending restoration even if hook cleanup was interrupted.
+        if (!blocked) {
+            if (state.applied.load() || state.force_saved.load() || state.lock_saved.load() ||
+                state.visible_saved.load() || state.player_saved.load()) Restore();
+            return true;
+        }
         if (state.stopping) { error = "Menu input cleanup is pending"; return false; }
-        // Closed menus need no managed discovery or state changes.
-        if (!blocked) { if (state.applied.load() || state.force_saved.load() || state.lock_saved.load() || state.visible_saved.load() || state.player_saved.load()) Restore(); return true; }
         if (!state.bindings) Resolve(api);
         if (!state.installed) Install();
         for (auto& slot : state.slots) Require(slot.hook.Healthy(), slot.hook.CoverageError());

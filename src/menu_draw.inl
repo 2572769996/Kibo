@@ -9,8 +9,17 @@ void Application::Draw() {
         state.text_input_active.store(visible && ImGui::GetIO().WantTextInput, std::memory_order_release);
         if (!visible) { hotkeys::CancelCapture(); return; }
 
-        float scale;
-        { std::lock_guard lock(state.mutex); scale = std::clamp(static_cast<float>(Number(state.desired.at("app.uiScale"))), .8f, 1.5f); }
+        float preferred;
+        { std::lock_guard lock(state.mutex); preferred = std::clamp(static_cast<float>(Number(state.desired.at("app.uiScale"))), .8f, 1.5f); }
+        // 低分辨率兜底：把可用空间折算进布局比例。
+        // 只缩小窗口而不缩内容，会让固定行高的导航、卡片与列表挤在一起并溢出到页脚。
+        const auto* viewport = ImGui::GetMainViewport();
+        // 铺满游戏窗口：只剩几像素的边（4px 四周），内容按可用空间等比放大。
+        constexpr float kInset = 4.0f;
+        const ImVec2 cover{std::max(320.0f, viewport->WorkSize.x - kInset * 2),
+                           std::max(240.0f, viewport->WorkSize.y - kInset * 2)};
+        const float fill = std::min(cover.x / 1060, cover.y / 730);
+        const float scale = std::clamp(preferred * fill, .55f, 3.0f);
         if (state.applied_ui_scale == 0) { menu::ApplyStyle(); state.base_style = ImGui::GetStyle(); }
         if (std::abs(state.applied_ui_scale - scale) >= .001f) {
             ImGui::GetStyle() = state.base_style;
@@ -18,10 +27,7 @@ void Application::Draw() {
             ImGui::GetIO().FontGlobalScale = scale;
             state.applied_ui_scale = scale;
         }
-        const auto* viewport = ImGui::GetMainViewport();
-        ImVec2 size{1060 * scale, 730 * scale};
-        const float fit = std::min({1.0f, viewport->WorkSize.x * .94f / size.x, viewport->WorkSize.y * .94f / size.y});
-        size.x *= fit; size.y *= fit;
+        ImVec2 size{cover.x, cover.y};
         if (size.x != state.ui_last_window_size.x || size.y != state.ui_last_window_size.y) {
             ImGui::SetNextWindowPos({viewport->WorkPos.x + (viewport->WorkSize.x - size.x) * .5f,
                 viewport->WorkPos.y + (viewport->WorkSize.y - size.y) * .5f}, ImGuiCond_Always);
@@ -222,8 +228,29 @@ void Application::Draw() {
             else menu::TextAt(at(25, 19), "K", menu::text, menu::Font::Heading);
             menu::TextAt(at(60, 12), product::name, menu::text, menu::Font::Heading);
             menu::TextAt(at(61, 33), "AZUR PROMILIA", menu::muted, menu::Font::Small);
-            for (int i = 0; i < 10; ++i) if (menu::Navigation(i, state.ui_page, at(14, 72 + 49.0f * i), 162 * scale)) {
-                state.ui_page = i; hotkeys::CancelCapture();
+            {
+                // 导航区：先压缩行高尽量放下全部页面，仍放不下才出现滚动条。
+                // 下限是 Navigation 的固定 40px 按钮高度；上界是原始 49px 行距。
+                const int nav_count = static_cast<int>(sizeof(menu::pages) / sizeof(menu::pages[0]));
+                const float nav_space = std::max(1.0f, footer_y - 146 * scale - 72 * scale);
+                const float nav_row = std::max(40 * scale, std::min(49 * scale, nav_space / std::max(1, nav_count)));
+                const float nav_height = std::max(nav_row * 2, nav_space);
+                ImGui::SetCursorScreenPos(at(10, 72));
+                ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 6 * scale);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0, 0});
+                ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, menu::Alpha(menu::muted, 140));
+                ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, menu::Alpha(menu::muted, 210));
+                ImGui::BeginChild("##nav_scroll", {sidebar - 18 * scale, nav_height}, ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+                for (int i = 0; i < nav_count; ++i) {
+                    ImGui::SetCursorPosY(i * nav_row);
+                    if (menu::Navigation(i, state.ui_page, ImGui::GetCursorScreenPos(), 162 * scale)) {
+                        state.ui_page = i; hotkeys::CancelCapture();
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleColor(3);
+                ImGui::PopStyleVar(2);
             }
             state.ui_data_page.store(state.ui_page,std::memory_order_release);
             auto sidebar_switch = [&](const char* id, const char* label, const char* subtitle, float y, ImU32 accent, bool disabled) {

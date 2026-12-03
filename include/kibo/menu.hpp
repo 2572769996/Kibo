@@ -156,6 +156,8 @@ inline void InstallFonts(void* bytes, int length) {
         config.OversampleV = 1;
         config.PixelSnapH = true;
         config.RasterizerMultiply = 1.06f;
+        // 高分辨率下菜单会按比例放大，字图按 2 倍栅格化可在放大后保持清晰（布局尺寸不变）。
+        config.RasterizerDensity = 2.0f;
         std::snprintf(config.Name, sizeof(config.Name), "Kibo %gpx", font_sizes[i]);
         auto* font = io.Fonts->AddFontFromMemoryTTF(bytes, length, font_sizes[i], &config,
             original_glyph_ranges);
