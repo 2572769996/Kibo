@@ -8,6 +8,7 @@
 #include "cabbird/ui_resource_decoder.hpp"
 #include "cabbird/platform_ui_layout.hpp"
 #include "cabbird/config.hpp"
+#include "kibo/hotkeys.hpp"
 #include "kibo/settings.hpp"
 #include "desktop_surface.hpp"
 #include "cabbird/launcher/release_update.hpp"
@@ -178,7 +179,7 @@ struct LauncherSnapshot final {
     LauncherUpdateStatus update;
     std::string runtime_version;
     std::string runtime_message;
-    std::uint32_t toggle_key{VK_INSERT};
+    std::uint32_t toggle_key{kibo::hotkeys::default_menu_key};
     std::string theme{"paper"};
     std::string language{"auto"};
     cabbird::launcher::LauncherThemeArtwork artwork;
@@ -294,9 +295,10 @@ std::string PathUtf8(const std::filesystem::path& path) {
 
 std::string VirtualKeyName(const std::uint32_t key) {
     const std::string fallback = "Key " + std::to_string(key);
-    const UINT scan_code = MapVirtualKeyW(key, MAPVK_VK_TO_VSC);
+    const UINT scan_code = MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX);
     wchar_t buffer[64]{};
-    const LONG parameter = static_cast<LONG>(scan_code << 16U);
+    const LONG parameter = static_cast<LONG>(((scan_code & 0xffU) << 16U) |
+        ((scan_code >> 8U) == 0xe0U ? 1U << 24U : 0U));
     if (GetKeyNameTextW(parameter, buffer, static_cast<int>(std::size(buffer))) <= 0) {
         return fallback;
     }
@@ -1458,7 +1460,7 @@ private:
             PublishSettingsFailure(error);
             return;
         }
-        unsigned key = VK_INSERT;
+        unsigned key = kibo::hotkeys::default_menu_key;
         if (const auto binding = values.find("hotkey.app.menu.vk"); binding != values.end()) {
             if (const auto value = std::get_if<double>(&binding->second);
                 value && *value >= 1 && *value <= 255 && std::floor(*value) == *value)

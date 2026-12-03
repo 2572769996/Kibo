@@ -3,6 +3,7 @@
 #include "kibo/native_hooks.hpp"
 #include <array>
 #include <atomic>
+#include <exception>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -28,17 +29,18 @@ struct State {
     const void *get_player{}, *get_active{};
     std::unique_ptr<ManagedRoot> player;
     std::atomic<Obj*> player_identity{};
-    std::atomic_bool applied{}, lock_saved{}, visible_saved{}, force_saved{}, player_saved{};
+    std::atomic_bool applied{}, axes_pending{}, lock_saved{}, visible_saved{}, force_saved{}, player_saved{};
     std::atomic_int desired_lock{};
     std::atomic_bool desired_visible{}, desired_force{}, desired_active{};
     std::atomic_uint callbacks{};
     DWORD internal_slot{TLS_OUT_OF_INDEXES}, force_slot{TLS_OUT_OF_INDEXES};
     int unlocked_mode{};
-    bool bindings{}, installed{}, stopping{}, player_disabled{};
+    ULONGLONG restore_deadline{};
+    bool bindings{}, installed{}, stopping{}, cleanup_pending{}, player_disabled{};
 };
 // Stable native storage outlives disabled callbacks, including a retrying Stop.
 State state;
-std::atomic_bool requested{};
+std::atomic_bool requested{}, restore_requested{}, panic_requested{};
 // The existing mapper does not initialize PE static TLS. Dynamic Win32 slots
 // preserve per-thread reentry state without introducing a .tls directory.
 ULONG_PTR DepthOf(DWORD slot) noexcept {
@@ -67,13 +69,13 @@ bool Match(Id id, const void* method) { return state.slots[id].hook.MatchesMetho
 
 void LockDetour(int value) {
     Callback active;
-    if (CursorGate()) { state.desired_lock.store(value); state.lock_saved.store(true); state.set_lock(state.unlocked_mode); }
+    if (CursorGate() && !DepthOf(state.internal_slot)) { state.desired_lock.store(value); state.lock_saved.store(true); state.set_lock(state.unlocked_mode); }
     else state.set_lock(value);
 }
 void VisibleDetour(bool value) {
     Callback active;
     // ImGui draws the sole menu cursor, including its raw-input virtual pointer.
-    if (CursorGate()) { state.desired_visible.store(value); state.visible_saved.store(true); state.set_visible(false); }
+    if (CursorGate() && !DepthOf(state.internal_slot)) { state.desired_visible.store(value); state.visible_saved.store(true); state.set_visible(false); }
     else state.set_visible(value);
 }
 void ForceDetour(bool value, const void* method) {
@@ -263,7 +265,7 @@ void Install() {
 void RestorePlayer() {
     if (state.player && state.player_saved.load()) {
         Internal own;
-        Invoke(state.slots[state.desired_active.load() ? Activate : Deactivate].method, state.player->Get());
+        Invoke(state.slots[Activate].method, state.player->Get());   // 一律重新激活，避免还原成 Deactivated
         state.player_saved.store(false);
     }
     state.player_identity.store(nullptr);
@@ -295,34 +297,65 @@ void CapturePlayer() {
     state.player_disabled = true;
 }
 void Restore() {
-    Internal own;
-    // Restore the game's latest request, preserving pre-existing cutscene/UI gates.
-    if (state.force_saved.load()) { ForceValue(state.desired_force.load()); state.force_saved.store(false); }
-    RestorePlayer();
-    if (state.lock_saved.load()) {
+    state.applied.store(false, std::memory_order_release);
+    std::exception_ptr first_failure;
+    const auto attempt = [&](auto&& restore) {
+        try { restore(); }
+        catch (...) { if (!first_failure) first_failure = std::current_exception(); }
+    };
+    // Restore each part independently and keep unsuccessful steps pending for retry.
+    if (state.force_saved.load()) attempt([] {
+        Internal own;
+        ForceValue(false);
+        state.force_saved.store(false);
+    });
+    attempt(RestorePlayer);
+    if (state.lock_saved.load()) attempt([] {
+        Internal own;
         state.set_lock(state.desired_lock.load());
         state.lock_saved.store(false);
-    }
-    if (state.visible_saved.load()) {
+    });
+    if (state.visible_saved.load()) attempt([] {
+        Internal own;
         state.set_visible(state.desired_visible.load());
         state.visible_saved.store(false);
-    }
-    if (state.applied.load()) state.reset_axes();
-    state.applied.store(false, std::memory_order_release);
+    });
+    if (state.axes_pending.load()) attempt([] {
+        state.reset_axes();
+        state.axes_pending.store(false);
+    });
+    if (first_failure) std::rethrow_exception(first_failure);
 }
 }
 
+void Panic() noexcept { panic_requested.store(true, std::memory_order_release); }
 void Request(bool blocked) noexcept { requested.store(blocked, std::memory_order_release); }
+void RequestRestore() noexcept { restore_requested.store(true, std::memory_order_release); }
 bool Blocked() noexcept { return requested.load(std::memory_order_acquire) || state.applied.load(std::memory_order_acquire); }
 bool Tick(const Il2cpp& api, bool blocked, std::string& error) {
     error.clear();
     if (!api.IsGameThread()) { error = "Menu input guard requires Game thread"; return false; }
+    const bool expedite = restore_requested.exchange(false, std::memory_order_acq_rel);
     Request(blocked);
     state.api = &api;
     try {
-        if (state.stopping) { error = "Menu input cleanup is pending"; return false; }
-        // Closed menus need no managed discovery or state changes.
-        if (!blocked) { if (state.applied.load() || state.force_saved.load() || state.lock_saved.load() || state.visible_saved.load() || state.player_saved.load()) Restore(); return true; }
+        if (panic_requested.exchange(false, std::memory_order_acq_rel)) {
+            if (!Stop(error)) return false;
+            error = "Menu input panic release";
+            return true;
+        }
+        if (state.cleanup_pending) return Stop(error);
+        if (!blocked) {
+            if (state.applied.load() || state.axes_pending.load() || state.force_saved.load() || state.lock_saved.load() ||
+                state.visible_saved.load() || state.player_saved.load()) {
+                if (!state.restore_deadline) state.restore_deadline = GetTickCount64() + 1000;
+                if (expedite || state.restore_deadline <= GetTickCount64()) return Stop(error);
+                Restore();
+            }
+            state.restore_deadline = 0;
+            return true;
+        }
+        state.restore_deadline = 0;
         if (!state.bindings) Resolve(api);
         if (!state.installed) Install();
         for (auto& slot : state.slots) Require(slot.hook.Healthy(), slot.hook.CoverageError());
@@ -334,6 +367,7 @@ bool Tick(const Il2cpp& api, bool blocked, std::string& error) {
             { Internal own; ForceValue(true); }
             state.set_lock(state.unlocked_mode); state.set_visible(false);
             state.reset_axes();
+            state.axes_pending.store(true, std::memory_order_release);
             state.applied.store(true, std::memory_order_release);
         } else CapturePlayer();
         return true;
@@ -344,14 +378,18 @@ bool Stop(std::string& error) {
     error.clear(); Request(false);
     if (!state.api) return true;
     if (!state.api->IsGameThread()) { error = "Menu input cleanup requires Game thread"; return false; }
+    state.cleanup_pending = true;
     state.stopping = true;
+    struct StoppingReset { bool& flag; ~StoppingReset() { flag = false; } } stopping_reset{state.stopping};
     try {
-        Restore();
+        // Stop new interceptions and drain callbacks before restoring game state.
+        // Keep the trampolines alive if restoration has to be retried.
         bool disabled = true;
         for (auto& slot : state.slots) { std::string why; if (!slot.hook.Disable(why)) { disabled = false; error += why + "; "; } }
         for (auto* hook : {&state.lock_hook, &state.visible_hook}) { std::string why; if (!hook->Disable(why)) { disabled = false; error += why + "; "; } }
         if (!disabled) return false;
         if (state.callbacks.load(std::memory_order_acquire)) { error = "Menu input callbacks are draining"; return false; }
+        Restore();
         for (auto& slot : state.slots) if (!slot.hook.Remove(error)) return false;
         if (!state.lock_hook.Remove(error) || !state.visible_hook.Remove(error)) return false;
         for (auto* slot : {&state.internal_slot, &state.force_slot}) {
@@ -361,7 +399,8 @@ bool Stop(std::string& error) {
             }
         }
         for (auto& slot : state.slots) { slot.method = nullptr; slot.original = nullptr; }
-        state.bindings = state.installed = state.stopping = false;
+        state.bindings = state.installed = state.cleanup_pending = false;
+        state.restore_deadline = 0;
         state.api = nullptr;
         return true;
     } catch (const std::exception& exception) { error = exception.what(); return false; }
