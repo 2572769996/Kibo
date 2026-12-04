@@ -193,6 +193,8 @@ struct Application::Impl {
     std::vector<Schedule> schedules;
     std::mutex mutex;
     SettingValues desired;
+    SettingValues frame_selected, frame_effective;
+    std::uint64_t selected_revision{}, effective_revision{}, availability_revision{1}, cached_availability_revision{};
     SettingValues applied_values;
     std::map<std::string, FeatureState, std::less<>> states;
     std::map<std::string, hotkeys::State, std::less<>> hotkey_states;
@@ -250,6 +252,7 @@ struct Application::Impl {
     int ui_page{};
     std::atomic_int ui_data_page{};
     int ui_teleport_page{};
+    int ui_catalog_id{};
     ImVec2 ui_last_window_size{};
     std::array<double, 3> ui_position{};
     bool ui_position_valid{};
@@ -346,6 +349,7 @@ struct Application::Impl {
         for (auto& [id, current] : observed) {
             auto& published = states.at(id);
             if (published.available != current.available) {
+                ++availability_revision;
                 if (current.available) applied_values.erase(id);
                 applied_revision = 0;
             }
@@ -989,6 +993,14 @@ struct Application::Impl {
             const auto action = command.value("action", "");
             std::string error, result;
             try {
+                if (type == "petCatalog" && action == "lookup") {
+                    const auto id = command.value("id", 0);
+                    int count{};
+                    if (game_snapshot::ReadPetCatalog(lua, id, count, error))
+                        result = "奇波 " + std::to_string(id) + " · 已捕捉 " + std::to_string(count) + " 次";
+                    UiCommandResult(type, error, result);
+                    continue;
+                }
                 if (type == "teleportPoints" && action != "teleport") {
                     auto request = command;
                     if (action == "save") {
@@ -1098,6 +1110,12 @@ struct Application::Impl {
         const bool valid = native_backend_ready[1] &&
             movement::GetPosition(position[0], position[1], position[2], error);
         auto snapshot = all||page==7||page==8 ? game_snapshot::Capture(api,lua,all||page==7) : Json::object();
+        bool preview_map = all;
+        if (page == 7) {
+            std::lock_guard lock(mutex);
+            preview_map = ui_teleport_page == 0;
+        }
+        if (preview_map) snapshot["mapCursor"] = game_snapshot::ReadMapCursor(api);
         const auto* aura = FindModule("aura");
         snapshot["aura"] = Json{{"active", aura_wanted}, {"countsKnown", aura_counts_known || (aura && aura->available)},
             {"kills", aura_kills}, {"protected", aura_protected}, {"moduleReady", aura && aura->available}};
@@ -1318,6 +1336,15 @@ void Application::OnGameFrame() {
         // Win32 still owns/routes the title-screen menu. Only an active world
         // needs the managed player/camera input hooks; closed mode also restores
         // any hooks' saved state when a previously active world exits.
+        // End 键完整复位：关捕捉、取消在途传送、还原输入、隐藏菜单
+        if (menu_input::ConsumeFullReset()) {
+            std::string ignored;
+            capture::Set("enabled", 0.0, ignored);
+            capture::Stop(ignored);
+            world_map::CancelTransfer(ignored);
+            if (state.renderer) state.renderer->SetMenuVisible(false);
+            state.last_error = "紧急复位：已关闭捕捉、取消传送并还原输入";
+        }
         if (menu_input::Tick(state.api, gameplay_active && menu_owns_input, menu_input_error))
             state.ClearInitializationError(state.menu_input_error);
         else state.InitializationError(state.menu_input_error,
@@ -1341,15 +1368,18 @@ void Application::OnGameFrame() {
         state.InitializeLua(now);
         if (state.stop_requested.load(std::memory_order_acquire)) { state.StopGame(now); return; }
         state.PollHotkeys();
-        SettingValues values;
         std::vector<std::string> actions;
         std::vector<std::string> retries;
         std::vector<Json> commands;
-        std::uint64_t revision;
+        std::uint64_t revision, availability_revision;
         {
             std::lock_guard lock(state.mutex);
-            values = state.desired;
             revision = state.intent_revision;
+            availability_revision = state.availability_revision;
+            if (revision != state.selected_revision) {
+                state.frame_selected = state.desired;
+                state.selected_revision = revision;
+            }
             actions.swap(state.actions);
             retries.swap(state.retry_requests);
             commands.swap(state.ui_commands);
@@ -1357,17 +1387,23 @@ void Application::OnGameFrame() {
         for (const auto& retry : retries)
             for (auto& schedule : state.schedules)
                 if (schedule.spec.at("id") == retry) { state.ResetSchedule(schedule); state.applied_revision = 0; }
-        state.UpdateModuleGates(values);
-        state.UpdateFocusScope(values);
-        state.UpdateNativeActionGates(values);
-        const bool aura_wanted = std::get<bool>(values.at("aura.enabled"));
+        const auto& selected = state.frame_selected;
+        state.UpdateModuleGates(selected);
+        state.UpdateFocusScope(selected);
+        state.UpdateNativeActionGates(selected);
+        const bool aura_wanted = std::get<bool>(selected.at("aura.enabled"));
         if (aura_wanted && !state.aura_wanted) {
             state.aura_kills = 0;
             state.aura_protected = 0;
             state.aura_counts_known = false;
         }
         state.aura_wanted = aura_wanted;
-        values = state.EffectiveValues(values);
+        if (revision != state.effective_revision || availability_revision != state.cached_availability_revision) {
+            state.frame_effective = state.EffectiveValues(selected);
+            state.effective_revision = revision;
+            state.cached_availability_revision = availability_revision;
+        }
+        const auto& values = state.frame_effective;
         if (revision != state.applied_revision || (state.apply_pending && now >= state.next_apply_attempt)) {
             state.next_apply_attempt = now + 1000;
             state.Apply(values);
@@ -1375,6 +1411,7 @@ void Application::OnGameFrame() {
         }
         for (const auto& action : actions) state.Action(action, values);
         state.ProcessUiCommands(commands, values);
+        game_snapshot::Tick(state.api);
         battle::Tick();
         movement::Tick();
         world::Tick();

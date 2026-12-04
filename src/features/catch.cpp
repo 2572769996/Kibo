@@ -1,4 +1,5 @@
 #include "kibo/features/catch.hpp"
+#include "kibo/menu_input_guard.hpp"
 #include "kibo/features/movement.hpp"
 #include "kibo/features/world_map.hpp"
 #include "kibo/game_snapshot.hpp"
@@ -23,7 +24,7 @@ using Json = nlohmann::json;
 
 constexpr ULONGLONG kTickInterval = 200;      // 状态机节拍
 constexpr ULONGLONG kGotoTimeout = 9000;      // 一次贴地传送的等待上限
-constexpr double kArriveRadius = 8.0;
+constexpr double kArriveRadius = 6.0;   // 与 Lua 侧 ARRIVE_RADIUS 一致，避免落在 6~8m 又补跳一次
 constexpr std::size_t kMaxTargets = 40;
 constexpr std::size_t kMaxNameBytes = 64;
 
@@ -46,10 +47,17 @@ struct State {
     int ball_override{};   // >0 时强制使用该星结道具 ID，0 = 自动
     double tp_delay{1.5};  // 瞬移后等待 / 两次瞬移的最小间隔（秒）
     double cap_delay{3.0}; // 两次捕捉之间的间隔（秒）
-    bool skip_air{false};
-    bool auto_enter{false};
-    bool skip_boss{true};
-    bool point_once{true};  // 到达点位即标记已访问   // BOSS 一律不抓  // auto enter game from login screen   // 跳过高度差过大的空中奇波
+    bool map_unfilled{false};        // 指定全图也抓图鉴未满的其它奇波
+    bool require_catchable{false};   // 提交前用 CanMonsterBeCatch 预检
+    bool mute_toasts{true};          // 屏蔽全部游戏提示弹窗
+    bool kill_others{false};         // 指定全图：秒杀非目标/图鉴满/非特殊个体
+    bool kill_skip_unfilled{true};   // 秒杀只清图鉴已满的
+    bool auto_enter{false};          // 登录页自动进入游戏
+    bool point_once{true};           // 到达点位即标记已访问
+    bool skip_boss{true};            // BOSS 一律不抓
+    bool skip_air{false};            // 跳过高度差过大的空中奇波
+    bool kill_non_special{false};    // 秒杀指定奇波里的非特殊个体
+    bool kill_dex_full{false};       // 秒杀图鉴已满的奇物
     std::string balls_allowed;  // 允许使用的星结卡 ID（逗号分隔，空 = 全部）
 
     std::vector<std::string> targets;
@@ -57,6 +65,8 @@ struct State {
     std::uint64_t targets_revision{};
     // 来自既有全图扫描（game_snapshot）的奇波点位，作为传送目标队列。
     std::string points_text;
+    std::string sent_targets, sent_points;
+    bool inputs_sent{}, points_pending{};
     std::size_t point_count{};
     ULONGLONG next_points{};
     std::string points_error;
@@ -80,6 +90,7 @@ struct State {
     ULONGLONG next_enter{};
     int enter_attempts{};
     int slow_ticks{};
+    ULONGLONG pending_since{};
     bool goto_pending{};
     bool arrived{};
     double goto_x{}, goto_y{}, goto_z{};
@@ -177,10 +188,10 @@ void RememberError(std::string text) {
 
 // 供 Apply/Set 使用：任何没见过的 key 都拒绝，避免菜单与后端静默错位。
 bool Known(std::string_view key) {
-    static constexpr std::array<std::string_view, 19> keys{
+    static constexpr std::array<std::string_view, 26> keys{
         "enabled", "nearMode", "mapMode", "dexMode", "radius", "dexLimit",
         "waitSeconds", "weakenBoss", "hpPercent", "allowUnknown", "targets", "ball",
-        "tpDelay", "capDelay", "skipAir", "balls", "autoEnter", "skipBoss", "pointOnce"};
+        "tpDelay", "capDelay", "skipAir", "balls", "autoEnter", "skipBoss", "pointOnce", "killNonSpecial", "killDexFull", "mapUnfilled", "requireCatchable", "muteToasts", "killOthers", "killSkipUnfilled"};
     return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
@@ -262,14 +273,17 @@ void RefreshPoints(ULONGLONG interval) {
     if (now < self.next_points) return;
     self.next_points = now + interval;
     try {
-        const auto snapshot = game_snapshot::Capture(*self.api, *self.lua, true);
+        const Json snapshot{{"collection",game_snapshot::CaptureCollection(*self.api, *self.lua)}};
         std::string text;
         std::size_t rows = 0, group_items = 0, total_items = 0;
         std::string collection_error;
         bool collection_ready = false;
+        self.points_pending = false;
         const auto collection = snapshot.find("collection");
         if (collection != snapshot.end() && collection->is_object()) {
             collection_ready = collection->value("ready", false);
+            self.points_pending = collection->value("scanning", false);
+            if (self.points_pending) self.next_points = now + 200;
             if (!collection_ready) collection_error = collection->value("error", std::string());
             const auto items = collection->find("items");
             if (items != collection->end() && items->is_array()) {
@@ -336,8 +350,8 @@ void RefreshPoints(ULONGLONG interval) {
 
 std::string BuildTickSource() {
     auto& self = S();
-    const auto targets = Quote(self.targets_text);
-    const auto points = Quote(self.points_text);
+    const auto targets = !self.inputs_sent || self.sent_targets != self.targets_text ? Quote(self.targets_text) : "nil";
+    const auto points = !self.inputs_sent || self.sent_points != self.points_text ? Quote(self.points_text) : "nil";
     char head[320]{};
     std::snprintf(head, sizeof(head),
         "return __kibo_capture.tick(%d,%.1f,%d,%d,%s,%.1f,%s,%s,",
@@ -349,7 +363,8 @@ std::string BuildTickSource() {
         std::to_string(self.ball_override) + "," + std::to_string(self.world_id) + "," +
         std::to_string(self.tp_delay) + "," + std::to_string(self.cap_delay) + "," +
         (self.skip_air ? "true" : "false") + "," + Quote(self.balls_allowed) + "," +
-        (self.skip_boss ? "true" : "false") + "," + (self.point_once ? "true" : "false") + ")";
+        (self.skip_boss ? "true" : "false") + "," + (self.point_once ? "true" : "false") + "," +
+        (self.kill_non_special ? "true" : "false") + "," + (self.kill_dex_full ? "true" : "false") + "," + (self.map_unfilled ? "true" : "false") + "," + (self.require_catchable ? "true" : "false") + "," + (self.mute_toasts ? "true" : "false") + "," + (self.kill_others ? "true" : "false") + "," + (self.kill_skip_unfilled ? "true" : "false") + ")";
 }
 }   // namespace
 
@@ -370,10 +385,11 @@ bool Initialize(Il2cpp& api, LuaBridge& lua, std::string& error) {
         self.reasons.clear();
         for (const auto key : {"enabled", "nearMode", "mapMode", "dexMode", "radius", "dexLimit",
                                "waitSeconds", "weakenBoss", "hpPercent", "allowUnknown", "targets", "ball",
-                               "tpDelay", "capDelay", "skipAir", "balls", "autoEnter", "skipBoss", "pointOnce"}) {
+                               "tpDelay", "capDelay", "skipAir", "balls", "autoEnter", "skipBoss", "pointOnce", "killNonSpecial", "killDexFull", "mapUnfilled", "requireCatchable", "muteToasts", "killOthers", "killSkipUnfilled"}) {
             self.reasons[key] = "";
         }
         if (!world_map::Available("groundTeleport")) self.reasons["enabled"] = world_map::Reason("groundTeleport");
+        self.inputs_sent = false;
         self.bound = true;
         self.initialized = true;
         self.init_error.clear();
@@ -400,6 +416,8 @@ bool Set(std::string_view key, double value, std::string& error) {
             self.next_tick = 0;
             self.arrived = false;
             if (!on) {
+                self.goto_pending = false;
+                self.goto_deadline = 0;
                 std::string ignored;
                 Evaluate("return __kibo_capture.stop()", ignored);
                 // 关闭时取消任何在途贴地传送，避免 PlayerToOutStuck 抑制残留导致角色失控。
@@ -421,6 +439,13 @@ bool Set(std::string_view key, double value, std::string& error) {
         else if (key == "autoEnter") self.auto_enter = on;
         else if (key == "skipBoss") self.skip_boss = on;
         else if (key == "pointOnce") self.point_once = on;
+        else if (key == "killNonSpecial") self.kill_non_special = on;
+        else if (key == "killDexFull") self.kill_dex_full = on;
+        else if (key == "mapUnfilled") self.map_unfilled = on;
+        else if (key == "requireCatchable") self.require_catchable = on;
+        else if (key == "muteToasts") self.mute_toasts = on;
+        else if (key == "killOthers") self.kill_others = on;
+        else if (key == "killSkipUnfilled") self.kill_skip_unfilled = on;
         else if (key == "radius") self.radius = std::clamp(value, 5.0, 120.0);
         else if (key == "waitSeconds") self.wait_seconds = static_cast<int>(std::clamp(value, 1.0, 30.0));
         else if (key == "weakenBoss") self.weaken_boss = on;
@@ -507,7 +532,14 @@ bool UiCommand(std::string_view action, std::string_view name, std::string& erro
             self.snapshot_at = 0;
             return true;
         }
-        if (action == "scan") { self.next_tick = 0; self.snapshot_at = 0; SetStatus("已请求刷新附近奇波"); return true; }
+        if (action == "scan") {
+            std::string ignored;
+            Evaluate("return __kibo_capture.refreshUi()", ignored);
+            self.next_tick = 0;
+            self.snapshot_at = 0;
+            SetStatus("已请求刷新附近奇波");
+            return true;
+        }
         if (action == "reset") {
             self.next_points = 0;
             self.auto_scan_world = -1;
@@ -552,16 +584,34 @@ void Tick() {
     if (!self.initialized || !self.api || !self.api->IsGameThread()) return;
     try {
         const auto now = GetTickCount64();
+        // 传送在途超时保护：贴地传送会挂 PlayerToOutStuck 抑制位置校正，
+        // 若传输一直不结束，角色会被“钉住”无法移动。超过 6 秒强制取消。
+        if (world_map::Pending()) {
+            if (!self.pending_since) self.pending_since = GetTickCount64();
+            else if (GetTickCount64() - self.pending_since > 6000) {
+                std::string cancel_error;
+                world_map::CancelTransfer(cancel_error);
+                self.pending_since = 0;
+                SetStatus("传送超时已取消");
+            }
+        } else {
+            self.pending_since = 0;
+        }
+
         if (!self.enabled) {
             self.arrived = false;
             // 关闭状态也把上下文推给 Lua（卡兜底 / 世界 ID），并低频采样点位，
             // 这样界面上的“点位 N”“星结道具”反映的是真实数据状态。
             std::string ignored;
+            static ULONGLONG next_context{};
+            if (GetTickCount64() < next_context) return;
+            next_context = GetTickCount64() + 5000;
             char context[160]{};
-            std::snprintf(context, sizeof(context), "return __kibo_capture.setContext(%d,%d,%d,%s)",
-                RegistryBallId(), self.ball_override, self.world_id, Quote(self.balls_allowed).c_str());
+            std::snprintf(context, sizeof(context), "return __kibo_capture.setContext(%d,%d,%d,%s,%s)",
+                RegistryBallId(), self.ball_override, self.world_id, Quote(self.balls_allowed).c_str(),
+                self.enabled ? "true" : "false");
             Evaluate(context, ignored);
-            RefreshPoints(4000);
+            RefreshPoints(30000);   // 关闭状态：30 秒才采样一次，避免无谓遍历
             return;
         }
         if (now < self.next_retry) return;
@@ -578,7 +628,7 @@ void Tick() {
         RefreshPoints(3000);
 
         // 点位为空时自动补扫：0 条点位通常意味着刚进图 / 换图，或还没触发过服务端雷达。
-        if (self.point_count == 0 && !self.goto_pending) {
+        if (self.point_count == 0 && !self.points_pending && !self.goto_pending) {
             int world{};
             std::string world_error;
             if (game_snapshot::CurrentWorldId(*self.api, world, world_error) && world > 0
@@ -600,6 +650,9 @@ void Tick() {
             RememberError(self.lua_error.empty() ? "捕捉状态机调用失败" : self.lua_error);
             return;
         }
+        self.sent_targets = self.targets_text;
+        self.sent_points = self.points_text;
+        self.inputs_sent = true;
         // 看门狗：单次脚本调用超过 2 秒说明扫描/反射把主线程拖住了，自动停用避免整局卡死。
         {
             const auto tick_cost = GetTickCount64() - tick_start;
@@ -723,18 +776,26 @@ std::string SnapshotJson() {
         self.snapshot = fallback.dump();
         return self.snapshot;
     }
+    if (!self.enabled) RefreshPoints(4000);
     std::string text;
     std::string error;
-    if (!self.lua->Evaluate("return __kibo_capture.snapshot()", text, error)) {
+    const auto context = "__kibo_capture.setContext(" + std::to_string(RegistryBallId()) + "," +
+        std::to_string(self.ball_override) + "," + std::to_string(self.world_id) + "," + Quote(self.balls_allowed) + "); ";
+    const auto inputs = !self.inputs_sent || self.sent_points != self.points_text || self.sent_targets != self.targets_text
+        ? "__kibo_capture.setInputs(" + Quote(self.targets_text) + "," + Quote(self.points_text) + ",nil); " : std::string{};
+    if (!self.lua->Evaluate(context + inputs + "return __kibo_capture.snapshot()", text, error)) {
         Json fallback{{"ready", false}, {"error", error.empty() ? "捕捉快照不可用" : error}};
         self.snapshot = fallback.dump();
         return self.snapshot;
     }
+    self.sent_targets = self.targets_text;
+    self.sent_points = self.points_text;
+    self.inputs_sent = true;
     try {
         auto document = Json::parse(text);
         document["ready"] = true;
         document["enabled"] = self.enabled;
-        document["mode"] = self.mode == 1 ? "map" : "near";
+        document["mode"] = self.mode == 1 ? "map" : (self.mode == 2 ? "dex" : "near");
         document["phase"] = self.phase;
         document["status"] = self.status;
         document["error"] = self.error;
