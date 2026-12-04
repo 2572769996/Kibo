@@ -532,7 +532,14 @@ bool UiCommand(std::string_view action, std::string_view name, std::string& erro
             self.snapshot_at = 0;
             return true;
         }
-        if (action == "scan") { self.next_tick = 0; self.snapshot_at = 0; SetStatus("已请求刷新附近奇波"); return true; }
+        if (action == "scan") {
+            std::string ignored;
+            Evaluate("return __kibo_capture.refreshUi()", ignored);
+            self.next_tick = 0;
+            self.snapshot_at = 0;
+            SetStatus("已请求刷新附近奇波");
+            return true;
+        }
         if (action == "reset") {
             self.next_points = 0;
             self.auto_scan_world = -1;
