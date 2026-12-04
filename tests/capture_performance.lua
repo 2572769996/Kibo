@@ -18,7 +18,9 @@ local function tick(targets, data)
 end
 assert(type(tick(nil,nil)) == 'string')
 assert(S.points == parsed and S.wanted == wanted and S.allowBalls == balls)
+S.killing, S.retry = {entity_id=12, tries=1}, {entity_id=13, tries=1, at=10}
 S.stop()
+assert(S.killing == nil and S.retry == nil, 'stop must discard pending kill and retry work')
 S.setInputs(nil, nil, nil)
 assert(#S.wanted == 2, 're-enabling must preserve configured targets')
 S.setInputs('', '', '')
@@ -35,12 +37,20 @@ local function upvalue(fn, name, value)
   end
   error('missing upvalue ' .. name)
 end
+S.killing, S.retry = {entity_id=12}, {entity_id=13}
+S.reset()
+assert(S.killing == nil and S.retry == nil, 'reset must discard pending kill and retry work')
 local scan = upvalue(S.snapshot, 'scanNear')
 local rowFromHandle = upvalue(scan, 'rowFromHandle')
 local specialKind = upvalue(rowFromHandle, 'specialKind')
 assert(specialKind({IsFlash=true}) == '闪光')
 assert(specialKind({ColorfulId=1}) == '异色')
 assert(specialKind({SpecialValue=1}) == '星彩')
+local expectedSpecial = {'异色', '闪光', '闪光异色', '星彩', '闪光星彩'}
+for kind, expected in ipairs(expectedSpecial) do
+  assert(specialKind({SpecialTypeParam=kind}) == expected,
+    'SpecialTypeParam ' .. kind .. ' should map to ' .. expected)
+end
 assert(specialKind({}) == nil)
 local clock, city, built = 0, 1, 0
 local list = { Count = 125 }
@@ -118,4 +128,33 @@ S.target, S.phase, S.arrived_at = point, 'acquire', 0
 result = tickMap()
 assert(S.scanJob and S.target == point, 'acquisition must wait for a complete scan')
 assert(next(S.visited) == nil, 'an unfinished scan must not mark the point visited')
+
+local ballInventory = upvalue(S.snapshot, 'ballInventory')
+local inventoryTime = 100
+local inventoryCounts = {[1000001] = 3}
+local bag = {getItemNumByItemId=function(_, id) return inventoryCounts[id] or 0 end}
+upvalue(ballInventory, 'now', function() return inventoryTime end)
+upvalue(ballInventory, 'world', function() return {BagMgr=bag} end)
+S.setInputs(nil, nil, '')
+S.ballOverride = 0
+S.ballCache, S.cardProbe = {}, nil
+local balls = ballInventory()
+assert(#balls == 1 and balls[1].id == 1000001 and balls[1].count == 3)
+inventoryCounts[1000001] = 0
+inventoryTime = 131
+balls = ballInventory()
+assert(#balls == 0, 'fallback inventory must refresh depleted card counts')
+inventoryCounts[1000002] = 2
+S.setInputs(nil, nil, '1000002')
+inventoryTime = 132
+balls = ballInventory()
+assert(#balls == 1 and balls[1].id == 1000002 and balls[1].count == 2,
+  'fallback inventory must discover a newly selected card ID')
+inventoryCounts[1000002] = 0
+inventoryCounts[1000003] = 1
+S.setContext(0, 1000003, 0, '1000002', false)
+inventoryTime = 133
+balls = ballInventory()
+assert(#balls == 1 and balls[1].id == 1000003 and balls[1].count == 1,
+  'fallback inventory must discover a newly selected manual card ID')
 print('capture performance regressions passed')

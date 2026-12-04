@@ -232,6 +232,90 @@
       "available": true,
       "reason": "",
       "gate": "focus"
+    },
+    {
+      "id": "catch.killNonSpecial",
+      "group": "Catch",
+      "label": "Kill named creatures that are not special",
+      "kind": "toggle",
+      "default": false,
+      "backend": "catch",
+      "key": "killNonSpecial",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "catch.killDexFull",
+      "group": "Catch",
+      "label": "Kill creatures whose dex entry is full",
+      "kind": "toggle",
+      "default": false,
+      "backend": "catch",
+      "key": "killDexFull",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "catch.mapUnfilled",
+      "group": "Catch",
+      "label": "Also capture unfinished dex entries in map mode",
+      "kind": "toggle",
+      "default": false,
+      "backend": "catch",
+      "key": "mapUnfilled",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "catch.requireCatchable",
+      "group": "Catch",
+      "label": "Only submit when the client says catchable (opt-in)",
+      "kind": "toggle",
+      "default": false,
+      "backend": "catch",
+      "key": "requireCatchable",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "catch.muteToasts",
+      "group": "Catch",
+      "label": "Mute all game toast popups",
+      "kind": "toggle",
+      "default": true,
+      "backend": "catch",
+      "key": "muteToasts",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "catch.killOthers",
+      "group": "Catch",
+      "label": "Kill non-target / dex-full / non-special in map mode",
+      "kind": "toggle",
+      "default": false,
+      "backend": "catch",
+      "key": "killOthers",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "catch.killSkipUnfilled",
+      "group": "Catch",
+      "label": "Kill only creatures whose dex entry is full",
+      "kind": "toggle",
+      "default": true,
+      "backend": "catch",
+      "key": "killSkipUnfilled",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
     }
   ]
 }

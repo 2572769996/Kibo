@@ -486,10 +486,11 @@ struct RenderBridge::State {
             // 紧急放行：End 键走物理采样，游戏已经不吃按键时仍然有效。
             static bool end_down{};
             const bool end_now = (GetAsyncKeyState(VK_END) & 0x8000) != 0;
-            if (end_now && !end_down && !OwnsInput()) menu_input::Panic();
+            if (end_now && !end_down) menu_input::RequestFullReset();
             end_down = end_now;
             const auto binding = MenuBinding();
             auto frame = hotkeys::ReadShortcutFrame(window.load(std::memory_order_acquire), binding);
+            menu_input::Request(OwnsInput());
             menu_focused.store(frame.active, std::memory_order_relaxed);
             const bool capturing = hotkeys::Capturing();
             pressed = hotkeys::ShortcutPressed(binding, menu_shortcut, frame, capturing);
@@ -500,6 +501,18 @@ struct RenderBridge::State {
         if (close_pressed && menu.load(std::memory_order_acquire)) SetMenu(false);
         else if (pressed) ToggleMenu();
         else if (close_pressed) menu_input::RequestRestore();
+        // 除了绑定的菜单键，Insert 也始终可切换（物理采样）：避免热键被改成 PageUp 后
+        // 用户按 Insert 打不开/关不掉菜单，看起来像“游戏无法操控”。
+        {
+            static bool insert_down{};
+            const bool insert_now = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+            if (insert_now && !insert_down && !hotkeys::Capturing()) {
+                if (!pressed && !close_pressed) ToggleMenu();
+                insert_down = insert_now;
+                return;
+            }
+            insert_down = insert_now;
+        }
     }
 
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM key, LPARAM flags) noexcept {

@@ -41,6 +41,8 @@ struct State {
 // Stable native storage outlives disabled callbacks, including a retrying Stop.
 State state;
 std::atomic_bool requested{}, restore_requested{}, panic_requested{};
+std::atomic<ULONGLONG> last_request{};
+std::atomic_bool full_reset{};
 // The existing mapper does not initialize PE static TLS. Dynamic Win32 slots
 // preserve per-thread reentry state without introducing a .tls directory.
 ULONG_PTR DepthOf(DWORD slot) noexcept {
@@ -328,15 +330,23 @@ void Restore() {
 }
 }
 
+bool ConsumeFullReset() noexcept { return full_reset.exchange(false, std::memory_order_acq_rel); }
+void RequestFullReset() noexcept { full_reset.store(true, std::memory_order_release); Panic(); }
 void Panic() noexcept { panic_requested.store(true, std::memory_order_release); }
-void Request(bool blocked) noexcept { requested.store(blocked, std::memory_order_release); }
+void Request(bool blocked) noexcept {
+    requested.store(blocked, std::memory_order_release);
+    last_request.store(GetTickCount64(), std::memory_order_release);
+}
 void RequestRestore() noexcept { restore_requested.store(true, std::memory_order_release); }
 bool Blocked() noexcept { return requested.load(std::memory_order_acquire) || state.applied.load(std::memory_order_acquire); }
 bool Tick(const Il2cpp& api, bool blocked, std::string& error) {
     error.clear();
     if (!api.IsGameThread()) { error = "Menu input guard requires Game thread"; return false; }
     const bool expedite = restore_requested.exchange(false, std::memory_order_acq_rel);
-    Request(blocked);
+    // 渲染线程超过 1.5 秒没再上报 → 视为失效，强制解封（否则渲染卡住会把按键永久吞掉）
+    const auto stamp = last_request.load(std::memory_order_acquire);
+    if (blocked && stamp && GetTickCount64() - stamp > 1500) blocked = false;
+    requested.store(blocked, std::memory_order_release);
     state.api = &api;
     try {
         if (panic_requested.exchange(false, std::memory_order_acq_rel)) {

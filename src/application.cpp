@@ -143,6 +143,9 @@ struct Application::Impl {
                  {"default", false}, {"backend", "app"}, {"key", "storyFocus"}, {"gate", "none"}},
             Json{{"id", "app.uiScale"}, {"group", "General"}, {"label", "UI scale"}, {"kind", "number"},
                  {"default", 1.0}, {"min", 0.8}, {"max", 1.5}, {"backend", "app"}, {"key", "uiScale"}, {"gate", "none"}},
+            // 菜单窗口占屏幕可用区域的比例：1.0 为铺满，0.8 是默认的留边尺寸，内容等比缩放。
+            Json{{"id", "app.uiFill"}, {"group", "General"}, {"label", "Window size"}, {"kind", "number"},
+                 {"default", 0.8}, {"min", 0.3}, {"max", 1.0}, {"backend", "app"}, {"key", "uiFill"}, {"gate", "none"}},
             Json{{"id", "app.menu"}, {"group", "General"}, {"label", "Menu key"}, {"kind", "action"},
                  {"backend", "app"}, {"key", "menu"}, {"gate", "none"}, {"bindingOnly", true}}
         });
@@ -1336,7 +1339,16 @@ void Application::OnGameFrame() {
         // Win32 still owns/routes the title-screen menu. Only an active world
         // needs the managed player/camera input hooks; closed mode also restores
         // any hooks' saved state when a previously active world exits.
-        if (menu_input::Tick(state.api, gameplay_active && menu_owns_input, menu_input_error))
+        // End 键完整复位：关捕捉、取消在途传送、还原输入、隐藏菜单
+    if (menu_input::ConsumeFullReset()) {
+        std::string ignored;
+        capture::Set("enabled", 0.0, ignored);
+        capture::Stop(ignored);
+        world_map::CancelTransfer(ignored);
+        if (state.renderer) state.renderer->SetMenuVisible(false);
+        state.last_error = "紧急复位：已关闭捕捉、取消传送并还原输入";
+    }
+    if (menu_input::Tick(state.api, gameplay_active && menu_owns_input, menu_input_error))
             state.ClearInitializationError(state.menu_input_error);
         else state.InitializationError(state.menu_input_error,
             "Menu input guard: " + (menu_input_error.empty() ? std::string("Bindings are not ready") : menu_input_error));
