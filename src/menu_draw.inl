@@ -999,6 +999,17 @@ void Application::Draw() {
                         }
                     }
                 } else {
+                    { menu::Card card("map_cursor", "大地图光标坐标");
+                        const auto& point = snapshot("mapCursor");
+                        if (point.value("ready", false)) {
+                            char text[80]{};
+                            std::snprintf(text, sizeof(text), "X %.1f   Z %.1f", point.value("x", 0.0), point.value("z", 0.0));
+                            menu::SmallText(text);
+                        } else {
+                            const auto reason = point.value("error", std::string("请先打开游戏大地图"));
+                            menu::SmallText(reason.c_str(), menu::muted);
+                        }
+                    }
                     { menu::Card card("tp_map", "地图传送");
                         toggle("world.mapTeleportEnabled", "启用地图传送", false); toggle("world.mapTeleportClose", "传送后自动关闭大地图", false);
                         const auto p = ImGui::GetCursorScreenPos(); menu::SmallText("触发快捷键", menu::secondary);
@@ -1065,6 +1076,21 @@ void Application::Draw() {
                 break;
             }
             case 8: {
+                { menu::Card card("pet_catalog", "奇波图鉴");
+                    ImGui::SetNextItemWidth(142 * scale);
+                    ImGui::InputInt("奇波 ID", &state.ui_catalog_id, 0);
+                    ImGui::SameLine(0, 8 * scale);
+                    ImGui::BeginDisabled(!connected || state.ui_catalog_id <= 0);
+                    if (menu::Button("查询捕捉次数", {130 * scale, 30 * scale}))
+                        state.ui_commands.push_back({{"type", "petCatalog"}, {"action", "lookup"}, {"id", state.ui_catalog_id}});
+                    ImGui::EndDisabled();
+                    const auto& status = snapshot("commands");
+                    if (status.value("source", std::string()) == "petCatalog") {
+                        const auto error = status.value("error", std::string());
+                        const auto text = error.empty() ? status.value("result", std::string()) : error;
+                        if (!text.empty()) menu::SmallText(text.c_str(), error.empty() ? menu::secondary : menu::amber);
+                    }
+                }
                 { menu::Card card("wd_time", "世界"); toggle("movement.gameSpeed", "游戏速度"); number("movement.gameMultiplier", "倍率", "%.2f x", .1f, 5); rule(4); toggle("battle.monsterPassive", "怪物不主动攻击"); }
                 { menu::Card card("wd_quick", "随身面板与星脉恢复");
                     const auto heal_p = ImGui::GetCursorScreenPos();

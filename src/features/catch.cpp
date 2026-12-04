@@ -57,6 +57,8 @@ struct State {
     std::uint64_t targets_revision{};
     // 来自既有全图扫描（game_snapshot）的奇波点位，作为传送目标队列。
     std::string points_text;
+    std::string sent_targets, sent_points;
+    bool inputs_sent{}, points_pending{};
     std::size_t point_count{};
     ULONGLONG next_points{};
     std::string points_error;
@@ -262,14 +264,17 @@ void RefreshPoints(ULONGLONG interval) {
     if (now < self.next_points) return;
     self.next_points = now + interval;
     try {
-        const auto snapshot = game_snapshot::Capture(*self.api, *self.lua, true);
+        const Json snapshot{{"collection",game_snapshot::CaptureCollection(*self.api, *self.lua)}};
         std::string text;
         std::size_t rows = 0, group_items = 0, total_items = 0;
         std::string collection_error;
         bool collection_ready = false;
+        self.points_pending = false;
         const auto collection = snapshot.find("collection");
         if (collection != snapshot.end() && collection->is_object()) {
             collection_ready = collection->value("ready", false);
+            self.points_pending = collection->value("scanning", false);
+            if (self.points_pending) self.next_points = now + 200;
             if (!collection_ready) collection_error = collection->value("error", std::string());
             const auto items = collection->find("items");
             if (items != collection->end() && items->is_array()) {
@@ -336,8 +341,8 @@ void RefreshPoints(ULONGLONG interval) {
 
 std::string BuildTickSource() {
     auto& self = S();
-    const auto targets = Quote(self.targets_text);
-    const auto points = Quote(self.points_text);
+    const auto targets = !self.inputs_sent || self.sent_targets != self.targets_text ? Quote(self.targets_text) : "nil";
+    const auto points = !self.inputs_sent || self.sent_points != self.points_text ? Quote(self.points_text) : "nil";
     char head[320]{};
     std::snprintf(head, sizeof(head),
         "return __kibo_capture.tick(%d,%.1f,%d,%d,%s,%.1f,%s,%s,",
@@ -374,6 +379,7 @@ bool Initialize(Il2cpp& api, LuaBridge& lua, std::string& error) {
             self.reasons[key] = "";
         }
         if (!world_map::Available("groundTeleport")) self.reasons["enabled"] = world_map::Reason("groundTeleport");
+        self.inputs_sent = false;
         self.bound = true;
         self.initialized = true;
         self.init_error.clear();
@@ -400,6 +406,8 @@ bool Set(std::string_view key, double value, std::string& error) {
             self.next_tick = 0;
             self.arrived = false;
             if (!on) {
+                self.goto_pending = false;
+                self.goto_deadline = 0;
                 std::string ignored;
                 Evaluate("return __kibo_capture.stop()", ignored);
                 // 关闭时取消任何在途贴地传送，避免 PlayerToOutStuck 抑制残留导致角色失控。
@@ -554,14 +562,6 @@ void Tick() {
         const auto now = GetTickCount64();
         if (!self.enabled) {
             self.arrived = false;
-            // 关闭状态也把上下文推给 Lua（卡兜底 / 世界 ID），并低频采样点位，
-            // 这样界面上的“点位 N”“星结道具”反映的是真实数据状态。
-            std::string ignored;
-            char context[160]{};
-            std::snprintf(context, sizeof(context), "return __kibo_capture.setContext(%d,%d,%d,%s)",
-                RegistryBallId(), self.ball_override, self.world_id, Quote(self.balls_allowed).c_str());
-            Evaluate(context, ignored);
-            RefreshPoints(4000);
             return;
         }
         if (now < self.next_retry) return;
@@ -578,7 +578,7 @@ void Tick() {
         RefreshPoints(3000);
 
         // 点位为空时自动补扫：0 条点位通常意味着刚进图 / 换图，或还没触发过服务端雷达。
-        if (self.point_count == 0 && !self.goto_pending) {
+        if (self.point_count == 0 && !self.points_pending && !self.goto_pending) {
             int world{};
             std::string world_error;
             if (game_snapshot::CurrentWorldId(*self.api, world, world_error) && world > 0
@@ -600,6 +600,9 @@ void Tick() {
             RememberError(self.lua_error.empty() ? "捕捉状态机调用失败" : self.lua_error);
             return;
         }
+        self.sent_targets = self.targets_text;
+        self.sent_points = self.points_text;
+        self.inputs_sent = true;
         // 看门狗：单次脚本调用超过 2 秒说明扫描/反射把主线程拖住了，自动停用避免整局卡死。
         {
             const auto tick_cost = GetTickCount64() - tick_start;
@@ -723,13 +726,21 @@ std::string SnapshotJson() {
         self.snapshot = fallback.dump();
         return self.snapshot;
     }
+    if (!self.enabled) RefreshPoints(4000);
     std::string text;
     std::string error;
-    if (!self.lua->Evaluate("return __kibo_capture.snapshot()", text, error)) {
+    const auto context = "__kibo_capture.setContext(" + std::to_string(RegistryBallId()) + "," +
+        std::to_string(self.ball_override) + "," + std::to_string(self.world_id) + "," + Quote(self.balls_allowed) + "); ";
+    const auto inputs = !self.inputs_sent || self.sent_points != self.points_text || self.sent_targets != self.targets_text
+        ? "__kibo_capture.setInputs(" + Quote(self.targets_text) + "," + Quote(self.points_text) + ",nil); " : std::string{};
+    if (!self.lua->Evaluate(context + inputs + "return __kibo_capture.snapshot()", text, error)) {
         Json fallback{{"ready", false}, {"error", error.empty() ? "捕捉快照不可用" : error}};
         self.snapshot = fallback.dump();
         return self.snapshot;
     }
+    self.sent_targets = self.targets_text;
+    self.sent_points = self.points_text;
+    self.inputs_sent = true;
     try {
         auto document = Json::parse(text);
         document["ready"] = true;

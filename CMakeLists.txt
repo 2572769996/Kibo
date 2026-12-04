@@ -94,6 +94,9 @@ endforeach()
 add_dependencies(kibo_payload kibo_profiles kibo_resources)
 include(cmake/Launcher.cmake)
 if(BUILD_TESTING)
+    add_executable(kibo_frame_work_test EXCLUDE_FROM_ALL tests/frame_work_test.cpp)
+    target_include_directories(kibo_frame_work_test PRIVATE include)
+    add_test(NAME kibo_frame_work_test COMMAND kibo_frame_work_test)
     add_executable(kibo_launcher_configuration_test EXCLUDE_FROM_ALL
         launcher/tests/configuration_test.cpp
         launcher/src/launcher/configuration.cpp

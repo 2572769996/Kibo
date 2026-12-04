@@ -515,26 +515,39 @@ local function rowFromHandle(handle, origin, trusted)
   }
 end
 
+local worldId
 local function scanNear(radius)
   S.scanCache = S.scanCache or {}
   local cached = S.scanCache
   local t0 = now()
-  if cached.at and (t0 - cached.at) < 2 and (cached.radius or 0) >= radius then
+  local city = worldId()
+  if cached.world ~= city then S.scanJob, S.scanCache = nil, {world=city}; cached = S.scanCache end
+  if not S.scanJob and cached.at and (t0 - cached.at) < 2 and (cached.radius or 0) >= radius then
     return cached.rows, nil
   end
   local origin = playerPosition()
-  if not origin then return {}, "尚未进入大世界" end
-  local em = entityManager()
-  local list = nil
-  local trusted = false
-  pcall(function() list = em.GetAllMonsters() end)
-  if list then trusted = true else pcall(function() list = em.GetAllEntities() end) end
-  if not list then return {}, "实体表不可用" end
+  if not origin then S.scanJob, S.scanCache = nil, {}; return {}, "尚未进入大世界" end
+  local job = S.scanJob
+  if job and (job.world ~= city or job.radius < radius or distance(origin, job.origin) > math.max(10, radius * 0.5)) then
+    job, S.scanJob, S.scanCache = nil, nil, {world=city}
+    cached = S.scanCache
+  end
+  if not job then
+    local em, list, trusted = entityManager(), nil, false
+    pcall(function() list = em.GetAllMonsters() end)
+    if list then trusted = true else pcall(function() list = em.GetAllEntities() end) end
+    if not list then return {}, "实体表不可用" end
+    job = {list=list, index=0, rows={}, seen={}, world=city, radius=radius, origin=origin, trusted=trusted}
+    S.scanJob = job
+  end
+  local list, trusted = job.list, job.trusted
   local count = tonumber(list.Count) or 0
-  if count > 60 then count = 60 end   -- 只扫最近的 60 个句柄，降低跨语言调用开销
-  local rows = {}
-  local budget = 20   -- 每轮最多构建 24 个候选，避免托管调用把主线程拖死
-  for i = 0, count - 1 do
+  if count < 0 or count > 100000 then S.scanJob = nil; return {}, "实体数量异常" end
+  local rows, handled, budget = job.rows, 0, 4
+  while job.index < count and handled < 16 and budget > 0 do
+    if handled > 0 and now() - t0 >= 0.0015 then break end
+    local i = job.index
+    job.index, handled = i + 1, handled + 1
     pcall(function()
       -- 先做便宜的坐标距离过滤，再进入昂贵的字段反射（闪光/BOSS/可捕捉/图鉴）
       local near = false
@@ -551,32 +564,27 @@ local function scanNear(radius)
       if near and budget > 0 then
         budget = budget - 1
         local row = rowFromHandle(list[i], origin, trusted)
-        if row and row.distance <= radius then rows[#rows + 1] = row end
+        if row and row.distance <= radius and not job.seen[row.entity_id] then
+          job.seen[row.entity_id] = true
+          if row.dex == nil and row.pet_id and row.pet_id > 0 then
+            row.dex, row.dex_source = dexCount(row.pet_id, list[i])
+          end
+          rows[#rows + 1] = row
+        end
       end
     end)
   end
   table.sort(rows, function(a, b) return a.distance < b.distance end)
-  while #rows > 80 do table.remove(rows) end
-  -- 图鉴次数：最近 10 个无条件查询；更远的只有在“搜索/到达半径”内才查，
-  -- 其余留空（列表显示 ?），避免对整屏实体做托管查询。
-  local radiusLimit = S.radius or 30
-  for index, row in ipairs(rows) do
-    if index > 10 and (row.distance or 0) > radiusLimit then
-      row.dex, row.dex_source = nil, "trimmed"
-    elseif row.dex == nil and row.pet_id and row.pet_id > 0 then
-      local handle
-      pcall(function() handle = entityManager().GetEntity(row.entity_id) end)
-      row.dex, row.dex_source = dexCount(row.pet_id, handle)
-    end
+  if job.index < count then
+    return cached.rows or rows, nil
   end
-  S.scanCache.at = t0
-  S.scanCache.radius = radius
-  S.scanCache.rows = rows
+  S.scanCache = {at=now(), radius=radius, rows=rows, world=city}
+  S.scanJob = nil
   return rows, nil
 end
 
 -- 全图刷新点（静态地图对象） -------------------------------------------
-local function worldId()
+worldId = function()
   local w = world()
   local city = 0
   pcall(function() city = tonumber(w.Instance.CurWorldId) or 0 end)
@@ -1222,14 +1230,9 @@ function S.tick(mode, radius, dexLimit, waitSeconds, weaken, hpPct, allowUnknown
     elseif mode == "dex" or modeNumber == 2 then mode = "dex"
     else mode = "near" end
     S.mode = mode
-    local nameList = {}
-    for item in tostring(targets or ""):gmatch("[^\n]+") do
-      item = item:gsub("^%s+", ""):gsub("%s+$", "")
-      if #item > 0 then nameList[#nameList + 1] = item end
-    end
-    S.wanted = nameList
+    S.setInputs(targets, points, ballList)
+    local nameList = S.wanted or {}
     S.ignoreDex = (mode == "map")   -- 指定全图：用户显式指定的目标不受图鉴上限限制
-    S.points = parsePoints(points)
     S.ballFallback = tonumber(ballFallback) or 0
     S.ballOverride = tonumber(ballOverride) or 0
     S.tpDelay = bounded(tpDelay, 1.5, 0, 15)
@@ -1241,13 +1244,6 @@ function S.tick(mode, radius, dexLimit, waitSeconds, weaken, hpPct, allowUnknown
     S.ignoreDex = (mode == "map")
     S.pointOnce = pointOnce == nil or flag(pointOnce)
     if not S.toastFiltered then installToastFilter() end
-    S.allowBalls = {}
-    local anyAllowed = false
-    for token in tostring(ballList or ""):gmatch("[^,%s]+") do
-      local id = tonumber(token)
-      if id and id > 0 then S.allowBalls[id] = true; anyAllowed = true end
-    end
-    S.allowAllBalls = not anyAllowed
     local worldNow = tonumber(world) or 0
     if worldNow > 0 and S.world and S.world ~= worldNow then
       -- 换图：上一张图的 visited 不能沿用到新图。
@@ -1255,6 +1251,7 @@ function S.tick(mode, radius, dexLimit, waitSeconds, weaken, hpPct, allowUnknown
       S.flagsCache = {}
       S.dexCache = {}
       S.scanCache = {}
+      S.scanJob = nil
       S.snapCache = {}
       S.target = nil
       S.phase = "idle"
@@ -1395,8 +1392,11 @@ function S.tick(mode, radius, dexLimit, waitSeconds, weaken, hpPct, allowUnknown
           end
           return false
         end
+        local nearby, scanError = scanNear(math.max(radius, 120))
+        if scanError then return "ERR|" .. clean(scanError) end
+        if S.scanJob then return "busy|正在扫描附近奇波" end
         local namedRows = {}
-        for _, candidate in ipairs(scanNear(math.max(radius, 120))) do
+        for _, candidate in ipairs(nearby) do
           local key = candidate.uuid and ("e" .. tostring(candidate.uuid)) or nil
           if matchesWanted(candidate) and not (key and S.visited[key]) and not (candidate.boss and S.skipBoss) then
             namedRows[#namedRows + 1] = candidate
@@ -1426,7 +1426,10 @@ function S.tick(mode, radius, dexLimit, waitSeconds, weaken, hpPct, allowUnknown
           return string.format("idle|全图点位都走过了（%d 个），重新扫描中", #(S.points or {}))
         end
       else
-        local live, err, detail = pickSpecial(radius) ~= nil and pickSpecial(radius) or pickNear(radius, dexLimit, allowUnknown, weaken)
+        local live = pickSpecial(radius)
+        if S.scanJob then return "busy|正在扫描附近奇波" end
+        local err, detail
+        if not live then live, err, detail = pickNear(radius, dexLimit, allowUnknown, weaken) end
         if err then return "ERR|" .. clean(err) end
         if not live and mode == "dex" then
           -- 半径内没有未满的：先扩一圈（最多 2 倍半径）找，避免为了远处的点位放弃眼前的目标
@@ -1484,6 +1487,7 @@ function S.tick(mode, radius, dexLimit, waitSeconds, weaken, hpPct, allowUnknown
       if not row.uuid or row.object_id then
       -- 静态刷新点是一整片区域，落地后用更大的半径找实体；活体点位不需要。
       local rows = scanNear(math.max(radius + 40, 120))
+      if S.scanJob then return "busy|正在扫描附近奇波" end
       local match
       if #nameList > 0 then
         for _, candidate in ipairs(rows) do
@@ -1583,7 +1587,7 @@ function S.snapshot()
         rows, err = S.snapCache.rows, nil
       else
         rows, err = scanNear(60)
-        S.snapCache.at = t
+        S.snapCache.at = not S.scanJob and t or nil
         S.snapCache.rows = rows
       end
     end
@@ -1934,19 +1938,40 @@ function installToastFilter()
   return wrapped
 end
 
--- 未在捕捉时也允许 C++ 推送上下文（卡兜底 / 手动卡 / 世界 ID / 允许列表）
+-- nil 保留上一份输入，空字符串清空。未变化的文本不再解析分配。
+function S.setInputs(targets, points, ballList)
+  if targets ~= nil and (targets ~= S.targetsText or not S.wanted) then
+    S.targetsText, S.wanted = targets, {}
+    for item in tostring(targets):gmatch("[^\n]+") do
+      local name = item:gsub("^%s+", ""):gsub("%s+$", "")
+      if #name > 0 then S.wanted[#S.wanted + 1] = name end
+    end
+  end
+  if points ~= nil and (points ~= S.pointsText or not S.points) then
+    S.pointsText, S.points = points, parsePoints(points)
+  end
+  if ballList ~= nil and (ballList ~= S.ballListText or not S.allowBalls) then
+    S.ballListText, S.allowBalls = ballList, {}
+    local anyAllowed = false
+    for token in tostring(ballList):gmatch("[^,%s]+") do
+      local id = tonumber(token)
+      if id and id > 0 then S.allowBalls[id] = true; anyAllowed = true end
+    end
+    S.allowAllBalls = not anyAllowed
+  end
+  return "ok"
+end
+
 function S.setContext(ballFallback, ballOverride, world, ballList)
   S.ballFallback = tonumber(ballFallback) or 0
   S.ballOverride = tonumber(ballOverride) or 0
   local worldNow = tonumber(world) or 0
-  if worldNow > 0 then S.world = worldNow end
-  S.allowBalls = {}
-  local anyAllowed = false
-  for token in tostring(ballList or ""):gmatch("[^,%s]+") do
-    local id = tonumber(token)
-    if id and id > 0 then S.allowBalls[id] = true; anyAllowed = true end
+  if worldNow > 0 and S.world ~= worldNow then
+    S.visited, S.flagsCache, S.dexCache, S.scanCache, S.snapCache = {}, {}, {}, {}, {}
+    S.scanJob, S.target, S.phase, S.arrived_at = nil, nil, "idle", nil
+    S.world = worldNow
   end
-  S.allowAllBalls = not anyAllowed
+  S.setInputs(nil, nil, ballList)
   return "ok"
 end
 
@@ -1955,12 +1980,13 @@ function S.stop()
   cap.stage = "idle"
   cap.error = nil
   phaseReset()
-  S.wanted = {}
+  S.scanJob = nil
   S.cooldown = {}
   return "ok"
 end
 
 function S.reset()
+  S.scanJob, S.scanCache, S.snapCache = nil, {}, {}
   phaseReset()
   S.visited = {}
   S.history = {}
