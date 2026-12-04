@@ -19,6 +19,7 @@
 #include "kibo/skin_records.hpp"
 #include "kibo/teleport_points.hpp"
 #include "kibo/menu.hpp"
+#include "kibo/menu_collection.hpp"
 #include "kibo/product.hpp"
 #include "kibo/menu_input_guard.hpp"
 #include "kibo/telemetry.hpp"
@@ -171,6 +172,7 @@ struct Application::Impl {
         desired.emplace("ui.width", 650.0);
         desired.emplace("ui.height", 620.0);
         desired.emplace("ui.extensions", false);
+        desired.emplace("ui.collectionOnlyRare", false);
         for (const auto& module : document.value("modules", Json::array())) modules.push_back({module});
         for (const auto& schedule : document.value("schedules", Json::array())) schedules.push_back({schedule});
     }
@@ -256,6 +258,8 @@ struct Application::Impl {
     std::atomic_int ui_data_page{};
     int ui_teleport_page{};
     int ui_catalog_id{};
+    int ui_overview_scene{};
+    menu::CollectionDetailSelection ui_collection_detail;
     ImVec2 ui_last_window_size{};
     std::array<double, 3> ui_position{};
     bool ui_position_valid{};
@@ -478,6 +482,7 @@ struct Application::Impl {
             return;
         }
         ClearInitializationError(lua_readiness_error);
+        game_snapshot::BindLuaBridge(api, lua);
         if (lua_modules_initialized) {
             return;
         }
@@ -1034,6 +1039,15 @@ struct Application::Impl {
                             result = "坐标点属于其他地图；已按原版仅应用坐标，未切换地图";
                         if (!movement::Teleport(point.x, point.y, point.z, error)) result.clear();
                     }
+                } else if (type == "collection" && action == "selectOverviewMap") {
+                    game_snapshot::SelectExplorationMap(command.at("sceneId").get<int>());
+                    next_selection_capture = 0;
+                } else if (type == "collection" && action == "selectOverviewMetric") {
+                    game_snapshot::SelectExplorationMetric(command.at("metric").get<int>());
+                    next_selection_capture = 0;
+                } else if (type == "collection" && action == "refreshExploration") {
+                    game_snapshot::RefreshExplorationSnapshot();
+                    next_selection_capture = 0;
                 } else if (type == "collection" && action == "refresh") {
                     ResetModuleSchedules("utilities");
                     WakeModuleSchedules("utilities");

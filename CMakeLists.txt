@@ -59,6 +59,25 @@ add_custom_command(OUTPUT "${KIBO_EMBEDDED_FEATURES}"
     DEPENDS ${KIBO_FEATURE_CATALOGS} cmake/EmbedFeatures.cmake cmake/EmbedBytes.cmake VERBATIM)
 add_custom_target(kibo_resources DEPENDS "${KIBO_EMBEDDED_ICON}" "${KIBO_EMBEDDED_LUA}" "${KIBO_EMBEDDED_FEATURES}")
 add_dependencies(kibo_branding kibo_resources)
+add_library(kibo_collection_ui STATIC src/menu_collection.cpp)
+target_include_directories(kibo_collection_ui PUBLIC include)
+target_link_libraries(kibo_collection_ui PUBLIC kibo_imgui nlohmann_json::nlohmann_json)
+target_compile_definitions(kibo_collection_ui PRIVATE NOMINMAX)
+if(MSVC)
+    target_compile_options(kibo_collection_ui PRIVATE /utf-8 /EHsc /Zc:threadSafeInit-)
+endif()
+
+add_executable(kibo_ui_preview WIN32 EXCLUDE_FROM_ALL tools/ui_preview/main.cpp)
+set_target_properties(kibo_ui_preview PROPERTIES OUTPUT_NAME KiboUiPreview)
+target_compile_definitions(kibo_ui_preview PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_compile_options(kibo_ui_preview PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+target_link_libraries(kibo_ui_preview PRIVATE kibo_collection_ui d3d11 dxgi user32)
+add_custom_command(TARGET kibo_ui_preview POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/launcher/assets/fonts/NotoSansCJKsc-Regular.ttf"
+        "$<TARGET_FILE_DIR:kibo_ui_preview>/NotoSansCJKsc-Regular.ttf"
+    VERBATIM)
+
 add_library(kibo_payload SHARED
     src/compat/bootstrap.cpp src/compat/manual_map_exception.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/product.rc"
     launcher/src/repository/artifact_crypto.cpp
@@ -71,7 +90,7 @@ add_library(kibo_payload SHARED
 target_include_directories(kibo_payload PRIVATE include launcher/include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(kibo_payload PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
     IMGUI_IMPL_WIN32_DISABLE_GAMEPAD KIBO_VERSION_STRING="${KIBO_VERSION_STRING}")
-target_link_libraries(kibo_payload PRIVATE kibo_branding kibo_imgui minhook nlohmann_json::nlohmann_json
+target_link_libraries(kibo_payload PRIVATE kibo_branding kibo_collection_ui minhook
     d3d11 dxgi dxguid user32 gdi32 imm32 winhttp bcrypt shell32)
 set_target_properties(kibo_payload PROPERTIES OUTPUT_NAME "Kibo.Core" PREFIX "")
 if(MSVC)
