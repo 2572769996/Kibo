@@ -18,7 +18,11 @@ void Application::Draw() {
         constexpr float kInset = 4.0f;
         const ImVec2 cover{std::max(320.0f, viewport->WorkSize.x - kInset * 2),
                            std::max(240.0f, viewport->WorkSize.y - kInset * 2)};
-        const float fill = std::min(cover.x / 1060, cover.y / 730);
+        // 窗口占可用区域的比例，可在设置里调；调小后窗口与内容一起等比缩小。
+        float fraction;
+        { std::lock_guard lock(state.mutex); fraction = std::clamp(static_cast<float>(Number(state.desired.at("app.uiFill"))), .3f, 1.0f); }
+        const ImVec2 size{std::max(320.0f, cover.x * fraction), std::max(240.0f, cover.y * fraction)};
+        const float fill = std::min(size.x / 1060, size.y / 730);
         const float scale = std::clamp(preferred * fill, .55f, 3.0f);
         if (state.applied_ui_scale == 0) { menu::ApplyStyle(); state.base_style = ImGui::GetStyle(); }
         if (std::abs(state.applied_ui_scale - scale) >= .001f) {
@@ -27,7 +31,6 @@ void Application::Draw() {
             ImGui::GetIO().FontGlobalScale = scale;
             state.applied_ui_scale = scale;
         }
-        ImVec2 size{cover.x, cover.y};
         if (size.x != state.ui_last_window_size.x || size.y != state.ui_last_window_size.y) {
             ImGui::SetNextWindowPos({viewport->WorkPos.x + (viewport->WorkSize.x - size.x) * .5f,
                 viewport->WorkPos.y + (viewport->WorkSize.y - size.y) * .5f}, ImGuiCond_Always);
@@ -1296,7 +1299,7 @@ void Application::Draw() {
                 break;
             }
             case 10: {
-                { menu::Card card("st_ui", "界面"); number("app.uiScale", "界面缩放", "%.2f x"); }
+                { menu::Card card("st_ui", "界面"); number("app.uiScale", "界面缩放", "%.2f x"); number("app.uiFill", "窗口大小", "%.2f"); }
                 { menu::Card card("st_key", "热键"); hotkey_row("app.menu", "呼出菜单"); hotkey_row("app.master", "全局总开关"); hotkey_row("app.storyFocus", "剧情专注（防卡死）"); }
                 { menu::Card card("st_cfg", "配置");
                     save_configuration = menu::Button("保存配置", {130 * scale, 32 * scale});

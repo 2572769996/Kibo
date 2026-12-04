@@ -143,6 +143,9 @@ struct Application::Impl {
                  {"default", false}, {"backend", "app"}, {"key", "storyFocus"}, {"gate", "none"}},
             Json{{"id", "app.uiScale"}, {"group", "General"}, {"label", "UI scale"}, {"kind", "number"},
                  {"default", 1.0}, {"min", 0.8}, {"max", 1.5}, {"backend", "app"}, {"key", "uiScale"}, {"gate", "none"}},
+            // 菜单窗口占屏幕可用区域的比例：1.0 为铺满，调小后窗口变窄变矮，内容等比缩放。
+            Json{{"id", "app.uiFill"}, {"group", "General"}, {"label", "Window size"}, {"kind", "number"},
+                 {"default", 1.0}, {"min", 0.3}, {"max", 1.0}, {"backend", "app"}, {"key", "uiFill"}, {"gate", "none"}},
             Json{{"id", "app.menu"}, {"group", "General"}, {"label", "Menu key"}, {"kind", "action"},
                  {"backend", "app"}, {"key", "menu"}, {"gate", "none"}, {"bindingOnly", true}}
         });
