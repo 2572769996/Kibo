@@ -1380,7 +1380,11 @@ void Application::OnGameFrame() {
     if (menu_input::ConsumeFullReset()) {
         std::string ignored;
         capture::Set("enabled", 0.0, ignored);
-        capture::Stop(ignored);
+        {
+            std::lock_guard lock(state.mutex);
+            state.desired.at("catch.enabled") = false;
+            ++state.intent_revision;
+        }
         world_map::CancelTransfer(ignored);
         if (state.renderer) state.renderer->SetMenuVisible(false);
         state.last_error = "紧急复位：已关闭捕捉、取消传送并还原输入";

@@ -121,6 +121,7 @@ struct State {
     bool mine_exhausted{false};
     ULONGLONG next_mine_at{};
     bool last_spot_valid{false};
+    int last_spot_world{};
     double last_spot_x{}, last_spot_y{}, last_spot_z{};
     int map_wait{12};
     double dex_radius{35.0};
@@ -1487,6 +1488,19 @@ void StartTask(std::string command, int kind) {
     SetStatus(kind == 0 ? "正在自动放生…" : "正在自动制作…");
 }
 
+void RememberWaitPosition() {
+    auto& self = S();
+    self.last_spot_valid = false;
+    self.last_spot_world = 0;
+    if (!self.api) return;
+    std::string error;
+    int world{};
+    if (!game_snapshot::CurrentWorldId(*self.api, world, error) || world <= 0) return;
+    self.last_spot_world = world;
+    self.last_spot_valid = movement::GetPosition(
+        self.last_spot_x, self.last_spot_y, self.last_spot_z, error);
+}
+
 void Tick() {
     auto& self = S();
     if (!self.initialized || !self.api || !self.api->IsGameThread()) return;
@@ -1536,6 +1550,14 @@ void Tick() {
                 RefreshPoints(30000);
             }
             return;
+        }
+        if (self.wait_until && self.last_spot_world > 0) {
+            int world{};
+            std::string error;
+            if (game_snapshot::CurrentWorldId(*self.api, world, error) && world > 0 && world != self.last_spot_world) {
+                self.wait_until = now;
+                self.last_spot_valid = false;
+            }
         }
         // 名单模式一轮结束后的待机：不调 Lua、不扫点位，只刷倒计时
         if (self.wait_until) {
@@ -1732,9 +1754,6 @@ void Tick() {
                 self.arrived = true;               // 让脚本重新评估，避免卡死在同一目标
                 return;
             }
-            if (self.mode == 5 || self.mode == 6) {
-                self.last_spot_x = x; self.last_spot_y = y; self.last_spot_z = z; self.last_spot_valid = true;
-            }
             self.phase = "travel";
             char text[96]{};
             std::snprintf(text, sizeof(text), "前往目标 %.1f , %.1f , %.1f", x, y, z);
@@ -1762,6 +1781,7 @@ void Tick() {
             if (!valid) { RememberError("待机时长无效"); return; }
             seconds = std::clamp<long long>(seconds, 1, 7200);
             self.wait_until = now + static_cast<ULONGLONG>(seconds) * 1000;
+            RememberWaitPosition();
             self.wait_reported = ~0ull;
             self.phase = "wait";
             self.wait_note.clear();
@@ -1801,6 +1821,7 @@ void Tick() {
             self.phase = "rescan";
             if (seconds > 0) {
                 self.wait_until = now + static_cast<ULONGLONG>(seconds) * 1000;
+                RememberWaitPosition();
                 self.wait_reported = ~0ull;
                 self.wait_note = text;
             }

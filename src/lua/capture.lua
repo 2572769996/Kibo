@@ -777,10 +777,10 @@ local function pickPoint(wanted, origin, minDistance, staticOnly)
         if minDistance and row.distance < minDistance then match = false end
         local isLive = (row.source == "live_entity") or (tonumber(row.object_id) or 0) < 0
         if staticOnly and isLive then match = false end
-        if isLive then
+        if match and isLive then
           liveCount = liveCount + 1
           if not liveDistance or row.distance < liveDistance then liveBest, liveDistance = row, row.distance end
-        else
+        elseif match then
           staticCount = staticCount + 1
           if not staticDistance or row.distance < staticDistance then staticBest, staticDistance = row, row.distance end
         end
@@ -1463,6 +1463,29 @@ local function cancelSpotJobs()
   end
 end
 
+local function setWorld(worldNow)
+  if worldNow <= 0 or S.world == worldNow then return end
+  cancelSpotJobs()
+  S.spotRound = nil
+  S.visited = {}
+  S.flagsCache = {}
+  S.nearMark = {}
+  S.tpDone = {}
+  S.tpLog = {}
+  S.failCount = {}
+  S.dexCache = {}
+  S.scanCache = {}
+  S.scanJob = nil
+  S.killQueue = {}
+  S.skipMarks = {}
+  S.snapCache = {}
+  S.uiRows = nil
+  S.target = nil
+  S.phase = "idle"
+  S.arrived_at = nil
+  S.world = worldNow
+end
+
 local function spotSubmitJob(job)
   local ids, idError = protoIds()
   if not ids then job.stage = "failed"; job.error = idError or "协议表不可用"; return end
@@ -2060,29 +2083,7 @@ function S.tick(mode, radius, dexLimit, waitSeconds, weaken, hpPct, allowUnknown
       S.killHits, S.killRadius = S.spotKillHits, S.spotKillRadius
     end
     if not S.toastFiltered then installToastFilter() end
-    local worldNow = tonumber(world) or 0
-    if worldNow > 0 and S.world and S.world ~= worldNow then
-      cancelSpotJobs()
-      S.spotRound = nil
-      -- 换图：上一张图的 visited 不能沿用到新图。
-      S.visited = {}
-      S.flagsCache = {}
-      S.nearMark = {}
-      S.tpDone = {}
-      S.tpLog = {}
-      S.failCount = {}
-      S.dexCache = {}
-      S.scanCache = {}
-      S.scanJob = nil
-      S.killQueue = {}
-      S.skipMarks = {}
-      S.snapCache = {}
-      S.uiRows = nil
-      S.target = nil
-      S.phase = "idle"
-      S.arrived_at = nil
-    end
-    if worldNow > 0 then S.world = worldNow end
+    setWorld(tonumber(world) or 0)
 
     -- 1) 进行中的星结协议优先：只观察回包，绝不重复提交。
     local cap = captureState()
@@ -3386,13 +3387,7 @@ function S.setContext(ballFallback, ballOverride, world, ballList, enabled)
   local nextBallOverride = tonumber(ballOverride) or 0
   if nextBallOverride ~= S.ballOverride then S.ballCache, S.cardProbe = nil, nil end
   S.ballOverride = nextBallOverride
-  local worldNow = tonumber(world) or 0
-  if worldNow > 0 and S.world ~= worldNow then
-    S.visited, S.flagsCache, S.dexCache, S.scanCache, S.snapCache = {}, {}, {}, {}, {}
-    S.killQueue, S.skipMarks = {}, {}
-    S.scanJob, S.target, S.phase, S.arrived_at = nil, nil, "idle", nil
-    S.world = worldNow
-  end
+  setWorld(tonumber(world) or 0)
   S.setInputs(nil, nil, ballList)
   return "ok"
 end
