@@ -1875,7 +1875,7 @@ function S.tick(mode, radius, dexLimit, waitSeconds, weaken, hpPct, allowUnknown
     S.recordSpecialOnly = (recordSpecialOnly ~= nil) and flag(recordSpecialOnly) or false
     S.killHits = math.max(1, math.min(10, tonumber(killHits) or 3))
     S.groupKill = (groupKill ~= nil) and flag(groupKill) or false
-    if mode == "spot" then
+    if mode == "spot" or mode == "kill" then
       S.spotPoints = {}
       for line in tostring(points or ""):gmatch("[^\n]+") do
         local x, y, z = line:match("^P|([^|]*)|([^|]*)|([^|]*)$")
