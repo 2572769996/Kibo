@@ -501,18 +501,6 @@ struct RenderBridge::State {
         if (close_pressed && menu.load(std::memory_order_acquire)) SetMenu(false);
         else if (pressed) ToggleMenu();
         else if (close_pressed) menu_input::RequestRestore();
-        // 除了绑定的菜单键，Insert 也始终可切换（物理采样）：避免热键被改成 PageUp 后
-        // 用户按 Insert 打不开/关不掉菜单，看起来像“游戏无法操控”。
-        {
-            static bool insert_down{};
-            const bool insert_now = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
-            if (insert_now && !insert_down && !hotkeys::Capturing()) {
-                if (!pressed && !close_pressed) ToggleMenu();
-                insert_down = insert_now;
-                return;
-            }
-            insert_down = insert_now;
-        }
     }
 
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM key, LPARAM flags) noexcept {
