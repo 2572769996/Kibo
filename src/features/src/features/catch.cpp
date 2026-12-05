@@ -752,7 +752,7 @@ std::string BuildTickSource() {
     auto spot_text = self.points_text;
     if (self.mode == 4 && !spot_text.empty() && spot_text.back() != '\n') spot_text += '\n';
     if (self.mode == 4) spot_text += WaitLine();
-    if (self.mode == 5) spot_text = SpotText();
+    if (self.mode == 5 || self.mode == 6) spot_text = SpotText();
     const auto points = Quote(spot_text);
     char head[320]{};
     std::snprintf(head, sizeof(head),
