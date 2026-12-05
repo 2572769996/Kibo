@@ -860,6 +860,7 @@ bool Set(std::string_view key, double value, std::string& error) {
         const bool disable = value == 0 && (key == "enabled" || key == "nearMode" || key == "mapMode");
         if (!disable) Require(Available(key), Reason(key));
         const bool on = value != 0;
+        const int previous_mode = self.mode;
         if (key == "enabled") {
             self.enabled = on;
             if (on) self.mode = self.selected_mode;
@@ -891,6 +892,8 @@ bool Set(std::string_view key, double value, std::string& error) {
                 self.phase = "idle";
                 self.status.clear();
             }
+            g_log(LogLevel::info, "capture: set enabled=" + std::string(on ? "true" : "false") +
+                " mode=" + std::to_string(self.mode) + " selected=" + std::to_string(self.selected_mode));
         } else if (key == "nearMode") {
             if (on) { self.mode = 0; self.selected_mode = 0; }
         } else if (key == "mapMode") {
@@ -959,6 +962,30 @@ bool Set(std::string_view key, double value, std::string& error) {
         else if (key == "releaseThreshold") self.release_threshold = static_cast<int>(std::clamp(value, 0.0, 600.0));
         else if (key == "craftThreshold") self.craft_threshold = static_cast<int>(std::clamp(value, 0.0, 999999.0));
         else if (key == "allowUnknown") self.allow_unknown = on;
+        if (self.mode != previous_mode) {
+            CancelTask();
+            movement::CancelMineCollection();
+            self.mining_scanning = self.mining_active = self.mining_waiting = false;
+            self.mine_scanned = self.mine_exhausted = false;
+            self.next_mine_at = 0;
+            self.wait_until = 0;
+            self.wait_reported = ~0ull;
+            self.wait_note.clear();
+            self.next_tick = 0;
+            self.next_retry = 0;
+            self.goto_pending = self.arrived = false;
+            self.goto_deadline = 0;
+            std::string ignored;
+            world_map::CancelTransfer(ignored);
+            // A different mode starts a new route; pause/resume of the same mode keeps its preference.
+            Evaluate("return __kibo_capture.setResumeTimer(false)", ignored);
+            Evaluate("return __kibo_capture.stop()", ignored);
+            Evaluate(self.resume_timer ? "return __kibo_capture.setResumeTimer(true)"
+                                       : "return __kibo_capture.setResumeTimer(false)", ignored);
+            self.phase = "idle";
+            self.status.clear();
+            g_log(LogLevel::info, "capture: set " + std::string(key) + " mode=" + std::to_string(self.mode));
+        }
         return true;
     } catch (const std::exception& exception) { error = exception.what(); return false; }
 }

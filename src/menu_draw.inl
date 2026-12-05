@@ -872,6 +872,43 @@ void Application::Draw() {
                 }
                 if (std::get<bool>(state.desired.at("catch.killMode"))) {
                     menu::Card card("ct_kill", "定点杀怪：到点后清理普通奇波，闪光奇波捕捉");
+                    menu::SmallText("点位与定点捕捉共用同一份记录；按 F7 记录当前点，最后一个点之后进入等待。", menu::muted);
+                    ImGui::Dummy({0, 4});
+                    {
+                        const float half = (card.Width() - 8 * scale) * .5f;
+                        action_button("catch.recordSpot", "记录当前点（F7）", {half, 30 * scale}, false);
+                        ImGui::SameLine(0, 8 * scale);
+                        action_button("catch.clearSpots", "清空记录点", {card.Width() - half - 8 * scale, 30 * scale}, false, menu::red);
+                        ImGui::Dummy({0, 4});
+                        action_button("catch.exportSpots", "导出点位 JSON", {half, 28 * scale}, false);
+                        ImGui::SameLine(0, 8 * scale);
+                        action_button("catch.importSpots", "导入点位 JSON", {card.Width() - half - 8 * scale, 28 * scale}, false);
+                        ImGui::Dummy({0, 4});
+                    }
+                    if (catchReady) {
+                        char line[160]{};
+                        std::snprintf(line, sizeof(line), "当前世界 %lld 个点（最后一个是待机点）",
+                            static_cast<long long>(integer_value(catching, "spotSpawns")));
+                        menu::SmallText(line, menu::secondary);
+                        if (catching.contains("spotList") && catching["spotList"].is_array() && !catching["spotList"].empty()) {
+                            ImGui::BeginChild("ct_spot_scroll_kill", {0, 150 * scale}, ImGuiChildFlags_None, ImGuiWindowFlags_NoSavedSettings);
+                            for (const auto& spot : catching["spotList"]) {
+                                if (!spot.is_object()) continue;
+                                const auto index = integer_value(spot, "index");
+                                char row[192]{};
+                                std::snprintf(row, sizeof(row), "#%lld   %.0f , %.0f",
+                                    static_cast<long long>(index + 1), spot.value("x", 0.0), spot.value("z", 0.0));
+                                ImGui::PushID(static_cast<int>(index) + 1000);
+                                menu::SmallText(row, menu::muted);
+                                ImGui::SameLine();
+                                if (menu::Button("删除", {56 * scale, 20 * scale}, false))
+                                    state.ui_commands.push_back({{"type", "catch"}, {"action", "deleteSpot"},
+                                        {"name", std::to_string(index)}});
+                                ImGui::PopID();
+                            }
+                            ImGui::EndChild();
+                        }
+                    }
                     number("catch.spotKillRadius", "击杀扫描半径", "%.0f m", 5, 120);
                     toggle("catch.groupKill", "群体击杀（一次拉多只）", false);
                     number("catch.spotKillHits", "每 tick 命中次数", "%.0f 次", 1, 10);
@@ -923,7 +960,7 @@ void Application::Draw() {
                             static_cast<long long>(integer_value(catching, "spotSpawns")));
                         menu::SmallText(line, menu::secondary);
                         if (catching.contains("spotList") && catching["spotList"].is_array() && !catching["spotList"].empty()) {
-                            ImGui::BeginChild("ct_spot_scroll", {0, 150 * scale}, ImGuiChildFlags_None, ImGuiWindowFlags_NoSavedSettings);
+                            ImGui::BeginChild("ct_spot_scroll_spot", {0, 150 * scale}, ImGuiChildFlags_None, ImGuiWindowFlags_NoSavedSettings);
                             for (const auto& spot : catching["spotList"]) {
                                 if (!spot.is_object()) continue;
                                 const auto index = integer_value(spot, "index");
