@@ -184,6 +184,7 @@ struct Application::Impl {
     std::string skin_records_snapshot;
     std::uint64_t skin_records_revision{}, saved_skin_records_revision{};
     std::string skin_capture_error, skin_import_error, skin_write_error;
+    std::string wardrobe_snapshot_error;
     ULONGLONG next_skin_records_save{};
     TeleportPoints teleport_points;
     std::vector<Json> point_file_requests;
@@ -720,7 +721,12 @@ struct Application::Impl {
                 if (const auto* text = std::get_if<std::string>(&value)) applied = capture::SetText(key, *text, error);
                 else applied = capture::Set(key, Number(value), error);
             }
-            if (!applied) { apply_pending = true; SetOutput(id, error); }
+            if (!applied) {
+                apply_pending = true;
+                if (backend == "world" && (key == "unlockWardrobe" || key == "unlockHeroSkins"))
+                    Error(id + " | " + error);
+                SetOutput(id, error);
+            }
             else {
                 applied_values[id] = value;
                 SetOutput(id, {});
@@ -1165,6 +1171,8 @@ struct Application::Impl {
         if(all||page==4)snapshot["heroes"] = Json::parse(world::HeroSnapshot());
         if(all||page==3||page==9){
         const auto wardrobe = world_wardrobe::ReadSnapshot();
+        if (!wardrobe.error.empty()) InitializationError(wardrobe_snapshot_error, "wardrobe | " + wardrobe.error);
+        else ClearInitializationError(wardrobe_snapshot_error);
         const auto dorm = world_dorm::ReadSnapshot();
         snapshot["wardrobe"] = Json{{"ready", wardrobe.available}, {"active", wardrobe.active}, {"countsKnown", wardrobe.counts_known},
             {"selectionCount", wardrobe.selection_count}, {"clothingCount", wardrobe.clothing_count},
