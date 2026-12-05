@@ -139,7 +139,9 @@ S.setInputs(nil, nil, '')
 S.ballOverride = 0
 S.ballCache, S.cardProbe = {}, nil
 local balls = ballInventory()
-assert(#balls == 1 and balls[1].id == 1000001 and balls[1].count == 3)
+assert(#balls == 2 and balls[1].id == 1000001 and balls[1].count == 3
+  and balls[2].id == 1000091 and balls[2].count == 0,
+  'the fallback should show the flash card even when its count is zero')
 inventoryCounts[1000001] = 0
 inventoryTime = 131
 balls = ballInventory()
@@ -148,13 +150,15 @@ inventoryCounts[1000002] = 2
 S.setInputs(nil, nil, '1000002')
 inventoryTime = 132
 balls = ballInventory()
-assert(#balls == 1 and balls[1].id == 1000002 and balls[1].count == 2,
+assert(#balls == 2 and balls[1].id == 1000002 and balls[1].count == 2
+  and balls[2].id == 1000091 and balls[2].count == 0,
   'fallback inventory must discover a newly selected card ID')
 inventoryCounts[1000002] = 0
 inventoryCounts[1000003] = 1
 S.setContext(0, 1000003, 0, '1000002', false)
 inventoryTime = 133
 balls = ballInventory()
-assert(#balls == 1 and balls[1].id == 1000003 and balls[1].count == 1,
+assert(#balls == 2 and balls[1].id == 1000003 and balls[1].count == 1
+  and balls[2].id == 1000091 and balls[2].count == 0,
   'fallback inventory must discover a newly selected manual card ID')
 print('capture performance regressions passed')

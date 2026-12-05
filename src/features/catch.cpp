@@ -51,7 +51,11 @@ struct State {
     bool require_catchable{false};   // 提交前用 CanMonsterBeCatch 预检
     bool mute_toasts{true};          // 屏蔽全部游戏提示弹窗
     bool kill_others{false};         // 指定全图：秒杀非目标/图鉴满/非特殊个体
-    bool kill_skip_unfilled{true};   // 秒杀只清图鉴已满的
+    bool kill_skip_unfilled{true};
+    bool skip_special{false};     // 特殊个体只记录，不抓不杀
+    int special_mask{0};          // 位掩码：1异色 2闪光 3闪光异色 4星彩 5闪光星彩（0=全部）
+    int kill_hits{3};             // 每次 tick 的秒杀命中次数
+    double kill_radius{20.0};     // 批量秒杀半径
     bool auto_enter{false};          // 登录页自动进入游戏
     bool point_once{true};           // 到达点位即标记已访问
     bool skip_boss{true};            // BOSS 一律不抓
@@ -188,10 +192,10 @@ void RememberError(std::string text) {
 
 // 供 Apply/Set 使用：任何没见过的 key 都拒绝，避免菜单与后端静默错位。
 bool Known(std::string_view key) {
-    static constexpr std::array<std::string_view, 26> keys{
+    static constexpr std::array<std::string_view, 30> keys{
         "enabled", "nearMode", "mapMode", "dexMode", "radius", "dexLimit",
         "waitSeconds", "weakenBoss", "hpPercent", "allowUnknown", "targets", "ball",
-        "tpDelay", "capDelay", "skipAir", "balls", "autoEnter", "skipBoss", "pointOnce", "killNonSpecial", "killDexFull", "mapUnfilled", "requireCatchable", "muteToasts", "killOthers", "killSkipUnfilled"};
+        "tpDelay", "capDelay", "skipAir", "balls", "autoEnter", "skipBoss", "pointOnce", "killNonSpecial", "killDexFull", "mapUnfilled", "requireCatchable", "muteToasts", "killOthers", "killSkipUnfilled", "skipSpecial", "specialMask", "killHits", "killRadius"};
     return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
@@ -364,7 +368,9 @@ std::string BuildTickSource() {
         std::to_string(self.tp_delay) + "," + std::to_string(self.cap_delay) + "," +
         (self.skip_air ? "true" : "false") + "," + Quote(self.balls_allowed) + "," +
         (self.skip_boss ? "true" : "false") + "," + (self.point_once ? "true" : "false") + "," +
-        (self.kill_non_special ? "true" : "false") + "," + (self.kill_dex_full ? "true" : "false") + "," + (self.map_unfilled ? "true" : "false") + "," + (self.require_catchable ? "true" : "false") + "," + (self.mute_toasts ? "true" : "false") + "," + (self.kill_others ? "true" : "false") + "," + (self.kill_skip_unfilled ? "true" : "false") + ")";
+        (self.kill_non_special ? "true" : "false") + "," + (self.kill_dex_full ? "true" : "false") + "," + (self.map_unfilled ? "true" : "false") + "," + (self.require_catchable ? "true" : "false") + "," + (self.mute_toasts ? "true" : "false") + "," + (self.kill_others ? "true" : "false") + "," + (self.kill_skip_unfilled ? "true" : "false") + "," +
+        (self.skip_special ? "true" : "false") + "," + std::to_string(self.special_mask) + "," +
+        std::to_string(self.kill_hits) + "," + std::to_string(self.kill_radius) + ")";
 }
 }   // namespace
 
@@ -385,7 +391,7 @@ bool Initialize(Il2cpp& api, LuaBridge& lua, std::string& error) {
         self.reasons.clear();
         for (const auto key : {"enabled", "nearMode", "mapMode", "dexMode", "radius", "dexLimit",
                                "waitSeconds", "weakenBoss", "hpPercent", "allowUnknown", "targets", "ball",
-                               "tpDelay", "capDelay", "skipAir", "balls", "autoEnter", "skipBoss", "pointOnce", "killNonSpecial", "killDexFull", "mapUnfilled", "requireCatchable", "muteToasts", "killOthers", "killSkipUnfilled"}) {
+                               "tpDelay", "capDelay", "skipAir", "balls", "autoEnter", "skipBoss", "pointOnce", "killNonSpecial", "killDexFull", "mapUnfilled", "requireCatchable", "muteToasts", "killOthers", "killSkipUnfilled", "skipSpecial", "specialMask", "killHits", "killRadius"}) {
             self.reasons[key] = "";
         }
         if (!world_map::Available("groundTeleport")) self.reasons["enabled"] = world_map::Reason("groundTeleport");
@@ -446,6 +452,10 @@ bool Set(std::string_view key, double value, std::string& error) {
         else if (key == "muteToasts") self.mute_toasts = on;
         else if (key == "killOthers") self.kill_others = on;
         else if (key == "killSkipUnfilled") self.kill_skip_unfilled = on;
+        else if (key == "skipSpecial") self.skip_special = on;
+        else if (key == "specialMask") self.special_mask = static_cast<int>(std::clamp(value, 0.0, 63.0));
+        else if (key == "killHits") self.kill_hits = static_cast<int>(std::clamp(value, 1.0, 10.0));
+        else if (key == "killRadius") self.kill_radius = std::clamp(value, 5.0, 60.0);
         else if (key == "radius") self.radius = std::clamp(value, 5.0, 120.0);
         else if (key == "waitSeconds") self.wait_seconds = static_cast<int>(std::clamp(value, 1.0, 30.0));
         else if (key == "weakenBoss") self.weaken_boss = on;
@@ -524,6 +534,22 @@ bool UiCommand(std::string_view action, std::string_view name, std::string& erro
             RefreshTargetsText();
             ++self.targets_revision;
             return true;
+        }
+        if (action == "teleport") {
+            // name 形如 "x|z"，用与收集页相同的贴地传送
+            const auto sep = name.find('|');
+            if (sep == std::string::npos) { error = "坐标格式错误"; return false; }
+            try {
+                const double x = std::stod(std::string(name.substr(0, sep)));
+                const double z = std::stod(std::string(name.substr(sep + 1)));
+                if (!world_map::GroundTeleport(x, 0.0, z, false, 400, error)) {
+                    if (error.empty()) error = "传送被拒绝";
+                    return false;
+                }
+                SetStatus("已传送到记录点");
+                self.next_tick = GetTickCount64() + 1500;
+                return true;
+            } catch (const std::exception& exception) { error = exception.what(); return false; }
         }
         if (action == "probe") {
             std::string result;

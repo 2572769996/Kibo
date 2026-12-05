@@ -316,6 +316,63 @@
       "available": true,
       "reason": "",
       "gate": "focus"
+    },
+    {
+      "id": "catch.skipSpecial",
+      "group": "Catch",
+      "label": "Record specials only (do not capture or kill)",
+      "kind": "toggle",
+      "default": false,
+      "backend": "catch",
+      "key": "skipSpecial",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "catch.specialMask",
+      "group": "Catch",
+      "label": "Special kinds to record (bitmask)",
+      "kind": "number",
+      "default": 0,
+      "backend": "catch",
+      "key": "specialMask",
+      "min": 0,
+      "max": 63,
+      "step": 1,
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "catch.killHits",
+      "group": "Catch",
+      "label": "Kill hits per tick",
+      "kind": "number",
+      "default": 3,
+      "backend": "catch",
+      "key": "killHits",
+      "min": 1,
+      "max": 10,
+      "step": 1,
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "catch.killRadius",
+      "group": "Catch",
+      "label": "Kill radius (m)",
+      "kind": "number",
+      "default": 20,
+      "backend": "catch",
+      "key": "killRadius",
+      "min": 5,
+      "max": 60,
+      "step": 1,
+      "available": true,
+      "reason": "",
+      "gate": "focus"
     }
   ]
 }

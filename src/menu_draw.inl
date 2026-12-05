@@ -660,6 +660,26 @@ void Application::Draw() {
                     toggle("catch.muteToasts", "屏蔽全部游戏提示弹窗", false);
                     toggle("catch.killOthers", "秒杀：指定全图里的非目标/非特殊个体", false);
                     toggle("catch.killSkipUnfilled", "秒杀时跳过图鉴未满的（只清已满）", false);
+                    toggle("catch.skipSpecial", "特殊个体只记录（不抓不杀）", false);
+                    number("catch.killHits", "秒杀：每次命中次数", "%.0f 次", 1, 10);
+                    number("catch.killRadius", "秒杀半径", "%.0f m", 5, 60);
+                    if (std::get<bool>(state.desired.at("catch.skipSpecial"))) {
+                        const int mask = static_cast<int>(Number(state.desired.at("catch.specialMask")));
+                        const char* kinds[5] = {"异色", "闪光", "闪光异色", "星彩", "闪光星彩"};
+                        menu::SmallText("记录哪些类型：", menu::muted);
+                        for (int index = 0; index < 5; ++index) {
+                            const int bit = 1 << index;
+                            const bool on = mask == 0 ? false : (mask & bit) != 0;
+                            if (index) ImGui::SameLine(0, 6 * scale);
+                            char chip[64]{};
+                            std::snprintf(chip, sizeof(chip), on ? "\u2713 %s" : "%s", kinds[index]);
+                            if (menu::Button(chip, {0, 22 * scale}, false)) {
+                                state.desired.at("catch.specialMask") = static_cast<double>(mask ^ bit);
+                                changed();
+                            }
+                        }
+                        if (mask == 0) menu::SmallText("（未选任何类型 = 记录全部）", menu::muted);
+                    }
                     toggle("catch.mapUnfilled", "指定全图时也抓图鉴未满的其它奇波", false);
                     toggle("catch.skipAir", "跳过空中奇波（高度差 > 12m）", false);
                     toggle("catch.autoEnter", "登录页自动进入游戏", false);
@@ -857,6 +877,34 @@ void Application::Draw() {
                         menu::SmallText(line, point.value("visited", false) ? menu::muted : menu::cyan);
                     }
                     ImGui::EndChild();
+                }
+                const bool recordSpecial = std::get<bool>(state.desired.at("catch.skipSpecial"));
+                static const Json no_manual = Json::array();
+                const bool hasManual = catching.contains("manual") && catching["manual"].is_array() && !catching["manual"].empty();
+                if (catchReady && (recordSpecial || hasManual)) {
+                    menu::Card card("ct_manual", "特殊个体记录（手动抓取）");
+                    const auto& manualRows = (catching.contains("manual") && catching["manual"].is_array()) ? catching["manual"] : no_manual;
+                    if (manualRows.empty()) menu::SmallText("暂无记录（开启后遇到选中类型的特殊个体会记录在这里）", menu::muted);
+                    int shown = 0;
+                    for (const auto& item : manualRows) {
+                        if (!item.is_object() || shown++ >= 10) break;
+                        char line[224]{};
+                        std::snprintf(line, sizeof(line), "%s  %s【%s】  %.0f,%.0f  #%lld",
+                            item.value("t", std::string("")).c_str(),
+                            item.value("name", std::string("?")).c_str(),
+                            item.value("kind", std::string("")).c_str(),
+                            item.value("x", 0.0), item.value("z", 0.0),
+                            static_cast<long long>(integer_value(item, "id")));
+                        menu::SmallText(line, menu::cyan);
+                        ImGui::SameLine(0, 8 * scale);
+                        char id[32]{};
+                        std::snprintf(id, sizeof(id), "tp##%lld", static_cast<long long>(integer_value(item, "id")));
+                        if (menu::Button(id, {48 * scale, 20 * scale}, false)) {
+                            char target[64]{};
+                            std::snprintf(target, sizeof(target), "%.0f|%.0f", item.value("x", 0.0), item.value("z", 0.0));
+                            state.ui_commands.push_back({{"type", "catch"}, {"action", "teleport"}, {"name", std::string(target)}});
+                        }
+                    }
                 }
                 if (catchReady && catching.contains("tpLog") && catching["tpLog"].is_array() && !catching["tpLog"].empty()) {
                     menu::Card card("ct_tplog", "传送记录（最近 20 个点）");
