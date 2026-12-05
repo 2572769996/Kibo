@@ -4,7 +4,28 @@ void Application::Draw() {
     try {
         auto& state = *impl_;
         char display_label[1024];
-        if (state.gameplay_active.load(std::memory_order_acquire)) movement::Draw();
+        if (state.gameplay_active.load(std::memory_order_acquire)) {
+            movement::Draw();
+            menu::MinimapTarget target_copy;
+            std::array<double, 3> pos_copy{};
+            bool pos_valid = false;
+            menu::MinimapRect mm_copy{};
+            bool draw_guide = false;
+            {
+                std::lock_guard lock(state.mutex);
+                draw_guide = state.ui_collection_detail.minimap_guide;
+                state.ui_minimap_guide.store(draw_guide, std::memory_order_release);
+                if (draw_guide && state.ui_minimap.active && state.ui_position_valid && state.ui_minimap_target.valid) {
+                    target_copy = state.ui_minimap_target;
+                    pos_copy = state.ui_position;
+                    pos_valid = state.ui_position_valid;
+                    mm_copy = state.ui_minimap;
+                }
+            }
+            if (draw_guide && target_copy.valid && mm_copy.active && pos_valid) {
+                menu::DrawMinimapGuide(target_copy, pos_copy, pos_valid, mm_copy);
+            }
+        }
         const bool visible = !state.renderer || state.renderer->MenuVisible();
         state.ui_data_page.store(visible?state.ui_page:-1,std::memory_order_release);
         state.text_input_active.store(visible && ImGui::GetIO().WantTextInput, std::memory_order_release);
@@ -397,7 +418,7 @@ void Application::Draw() {
                     toggle("movement.fpsUnlock", "解锁帧率"); toggle("movement.unlimitedFps", "无上限", false);
                     number("movement.targetFps", "帧率上限", std::get<bool>(state.desired.at("movement.unlimitedFps")) ? "无上限" : "%.0f FPS"); }
                 { menu::Card card("vs_esp", "ESP");
-                    toggle("movement.esp", "ESP"); number("movement.espRange", "ESP 最大显示距离", "%.0f m", 30, 500); rule(4);
+                    toggle("movement.esp", "ESP"); number("movement.espRange", "ESP 最大显示距离", "%.0f m", 30, 1000); rule(4);
                     toggle("movement.espBox", "方框", false); toggle("movement.espHp", "血条", false);
                     toggle("movement.espName", "名称", false); toggle("movement.espDist", "距离", false);
                     toggle("movement.espToughness", "韧性条", false); toggle("movement.espChests", "宝箱 / 星瞳探索", false);
@@ -1379,7 +1400,7 @@ void Application::Draw() {
                 { menu::Card card("wd_explore", "地图探索与一键日常");
                     const auto& explore = snapshot("exploration"); const bool running = boolean_value(explore, "running");
                     const float half = (card.Width() - 8 * scale) * .5f;
-                    action_button("rewards.claim", "一键日常与全奖励", {half, 34 * scale}); ImGui::SameLine(0, 8 * scale);
+                    action_button("rewards.claim", "一键领取日常与全奖励", {half, 34 * scale}); ImGui::SameLine(0, 8 * scale);
                     ImGui::BeginDisabled(running); action_button("exploration.waypointsOnly", "解锁全部星脉节点", {half, 34 * scale}); ImGui::EndDisabled();
                     ImGui::Dummy({0, 6}); const auto run_p = ImGui::GetCursorScreenPos();
                     action_button(running ? "exploration.stop" : "exploration.start", running ? "停止自动探索" : "当前地图探索全自动毕业", {card.Width() - 94 * scale, 34 * scale});
@@ -1404,10 +1425,13 @@ void Application::Draw() {
                     }
                     if (reward_count >= 0) {
                         const int count = reward_count;
-                            if (status_shown) ImGui::SameLine();
-                            if (!count) menu::Badge("暂无可领奖励", menu::secondary);
-                            else { const auto note = reward_output.substr(separator + 1); const auto label = std::string(KT("已领 ")) + std::to_string(count) + KT(" 项") + (note.empty() ? "" : " · " + note); menu::Badge(label.c_str(), menu::green); }
+                        if (status_shown) ImGui::SameLine();
+                        if (!count) menu::Badge("领取检查完成", menu::secondary);
+                        else { const auto label = std::string(KT("已请求 ")) + std::to_string(count) + KT(" 类奖励"); menu::Badge(label.c_str(), menu::green); }
+                        const auto note = reward_output.substr(separator + 1);
+                        if (!note.empty()) ImGui::TextWrapped("%s", note.c_str());
                     }
+                    menu::SmallText("领取已达标、已解锁且尚未领取的奖励。", menu::muted);
                     rule(6); number("exploration.stepDelay", "每站间隔（防风控）", "%.1f s", .8f, 6);
                     constexpr const char* ids[]{"exploration.waypoints", "exploration.oculus", "exploration.chests", "exploration.puzzles", "exploration.books", "exploration.autoClaim"};
                     constexpr const char* labels[]{"星脉节点", "星瞳", "免费宝箱", "玩法解密", "沿途书籍语音", "完结自动领奖"};
@@ -1528,6 +1552,17 @@ void Application::Draw() {
                     ImGui::Dummy({0, 6});
                     const auto path_utf8 = state.settings_path.u8string(); menu::SmallText(std::string(path_utf8.begin(), path_utf8.end()).c_str(), menu::muted);
                     if (!state.ui_configuration_status.empty()) menu::SmallText(state.ui_configuration_status.c_str(), menu::cyan); }
+                { menu::Card card("st_dev", "开发调试");
+                    if (menu::Button("运行 dev/debug.lua", {160 * scale, 32 * scale}, false)) {
+                        state.ui_commands.push_back(Json{{"type", "dev"}, {"action", "runDebugLua"}});
+                    }
+                    ImGui::Dummy({0, 4});
+                    const auto dev_path = (state.runtime_root / L"dev" / L"debug.lua").u8string();
+                    menu::SmallText(std::string(dev_path.begin(), dev_path.end()).c_str(), menu::muted);
+                    if (command_status.value("source", "") == "dev") {
+                        if (!command_error.empty()) menu::SmallText(command_error.c_str(), menu::red);
+                        else if (!command_result.empty()) menu::SmallText(command_result.c_str(), menu::cyan);
+                    } }
                 { menu::Card card("st_about", "关于");
                     auto value = [&](const char* label, const char* content, ImU32 color) {
                         const auto p = ImGui::GetCursorScreenPos(); menu::TextAt(p, label, menu::text);

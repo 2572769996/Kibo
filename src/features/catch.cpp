@@ -1246,8 +1246,12 @@ bool UiCommand(std::string_view action, std::string_view name, std::string& erro
             return true;
         }
         if (action == "scan") {
-            std::string ignored;
-            Evaluate("return __kibo_capture.refreshUi()", ignored);
+            std::string result;
+            if (!Evaluate("return __kibo_capture.refreshUi()", result)) {
+                error = self.lua_error;
+                return false;
+            }
+            if (result != "ok") { error = result.empty() ? "附近扫描请求失败" : result; return false; }
             self.next_tick = 0;
             self.snapshot_at = 0;
             SetStatus("已请求刷新附近奇波");

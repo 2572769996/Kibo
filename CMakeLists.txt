@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-set(KIBO_RELEASE_VERSION "1.2.5" CACHE STRING "Release version used to configure Kibo")
+set(KIBO_RELEASE_VERSION "1.2.6" CACHE STRING "Release version used to configure Kibo")
 include(cmake/kibo_version.cmake)
 kibo_resolve_version("${KIBO_RELEASE_VERSION}" KIBO_PROJECT_VERSION KIBO_VERSION_STRING)
 project(Kibo VERSION "${KIBO_PROJECT_VERSION}" LANGUAGES C CXX)
@@ -67,17 +67,6 @@ if(MSVC)
     target_compile_options(kibo_collection_ui PRIVATE /utf-8 /EHsc /Zc:threadSafeInit-)
 endif()
 
-add_executable(kibo_ui_preview WIN32 EXCLUDE_FROM_ALL tools/ui_preview/main.cpp)
-set_target_properties(kibo_ui_preview PROPERTIES OUTPUT_NAME KiboUiPreview)
-target_compile_definitions(kibo_ui_preview PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
-target_compile_options(kibo_ui_preview PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
-target_link_libraries(kibo_ui_preview PRIVATE kibo_collection_ui d3d11 dxgi user32)
-add_custom_command(TARGET kibo_ui_preview POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/launcher/assets/fonts/NotoSansCJKsc-Regular.ttf"
-        "$<TARGET_FILE_DIR:kibo_ui_preview>/NotoSansCJKsc-Regular.ttf"
-    VERBATIM)
-
 add_library(kibo_payload SHARED
     src/compat/bootstrap.cpp src/compat/manual_map_exception.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/product.rc"
     launcher/src/repository/artifact_crypto.cpp
@@ -113,6 +102,17 @@ endforeach()
 add_dependencies(kibo_payload kibo_profiles kibo_resources)
 include(cmake/Launcher.cmake)
 if(BUILD_TESTING)
+    add_executable(kibo_collection_minimap_test EXCLUDE_FROM_ALL tests/collection_minimap_test.cpp)
+    target_link_libraries(kibo_collection_minimap_test PRIVATE kibo_collection_ui)
+    target_compile_options(kibo_collection_minimap_test PRIVATE /utf-8 /EHsc)
+    add_test(NAME kibo_collection_minimap_test COMMAND kibo_collection_minimap_test)
+    add_executable(kibo_wardrobe_table_test EXCLUDE_FROM_ALL tests/wardrobe_table_test.cpp)
+    target_include_directories(kibo_wardrobe_table_test PRIVATE include)
+    target_compile_definitions(kibo_wardrobe_table_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+    target_compile_options(kibo_wardrobe_table_test PRIVATE /utf-8 /EHsc /Gy)
+    target_link_options(kibo_wardrobe_table_test PRIVATE /OPT:REF)
+    target_link_libraries(kibo_wardrobe_table_test PRIVATE nlohmann_json::nlohmann_json user32)
+    add_test(NAME kibo_wardrobe_table_test COMMAND kibo_wardrobe_table_test)
     add_executable(kibo_capture_state_test EXCLUDE_FROM_ALL tests/capture_state_test.cpp)
     target_include_directories(kibo_capture_state_test PRIVATE include launcher/include)
     target_compile_definitions(kibo_capture_state_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)

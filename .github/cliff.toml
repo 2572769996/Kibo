@@ -1,5 +1,5 @@
 [remote.github]
-owner = "CabbirdAP"
+owner = "2572769996"
 repo = "Kibo"
 
 [changelog]
@@ -59,7 +59,7 @@ body = """
 """
 
 footer = """
-项目地址：https://github.com/CabbirdAP/Kibo
+项目地址：https://github.com/2572769996/Kibo
 """
 
 [git]

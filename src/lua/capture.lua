@@ -205,8 +205,8 @@ local function monsterName(d)
     if name then return end
     local ok, value = pcall(fn)
     if ok and type(value) == "string" and value ~= "" and value ~= "nil" then
-      name = value:gsub("<[^>]*>", "")
-      source = tag
+      value = value:gsub("<[^>]*>", ""):match("^%s*(.-)%s*$")
+      if value ~= "" then name, source = value, tag end
     end
   end
   take(function() return d.configName end, "entity")
@@ -217,6 +217,23 @@ local function monsterName(d)
     local row = tpl and tpl:getTplById(tonumber(d.configId))
     return row and tpl:getName(row)
   end, "monster_template")
+  -- Some JP creatures have no entity display name or Lua monster-template row.
+  -- Use the same enemy/pack localization lookup as the native map scanner.
+  take(function()
+    local tables = CS.Azur.Gameplay.Table
+    local id = tonumber(d.configId) or 0
+    if id <= 0 then return nil end
+    local function lookup(enemyId)
+      local enemy = tables.TDEnemyTable.GetData(enemyId, false)
+      if enemy and tonumber(enemy.id) == enemyId then return enemy.name.value end
+    end
+    local ok, direct = pcall(lookup, id)
+    if ok and direct and direct ~= "" then return direct end
+    local pack = tables.TDEnemyPackTable.GetData(id, false)
+    if pack and tonumber(pack.id) == id and (tonumber(pack.enemyId) or 0) > 0 then
+      return lookup(tonumber(pack.enemyId))
+    end
+  end, "enemy_template")
   return name or "", source or "unknown", name ~= nil
 end
 
@@ -577,15 +594,15 @@ local function rowFromHandle(handle, origin, trusted)
   S.flagsCache = S.flagsCache or {}
   local flags = S.flagsCache[id]
   local tNow = now()
-  local special, catchable, boss
+  local special, catchable, boss, hostile
   if flags and (tNow - flags.at) < 30 then
-    special, catchable, boss = flags.special, flags.catchable, flags.boss
+    special, catchable, boss, hostile = flags.special, flags.catchable, flags.boss, flags.hostile
   else
     special = specialKind(d) or starKind(name) or (S.forcedSpecial and S.forcedSpecial[id])
     hostile = isHostileMonster(d)
     catchable = tryCatchable(handle, entityManager().ControllingHeroEntity)
     boss = isBossData(d)
-    S.flagsCache[id] = {special = special, catchable = catchable, boss = boss, at = tNow}
+    S.flagsCache[id] = {special = special, catchable = catchable, boss = boss, hostile = hostile, at = tNow}
   end
   local petId = resolvePetId(d)
   -- 只有可捕捉（或需要打残的 BOSS）才查图鉴次数，避免每轮对全部实体做反射。
@@ -672,28 +689,32 @@ local function scanNear(radius)
       end
     end)
   end
-  table.sort(rows, function(a, b) return a.distance < b.distance end)
   if job.index < count then
     return cached.rows or rows, nil
+  end
+  if not job.detailIndex then
+    table.sort(rows, function(a, b) return a.distance < b.distance end)
+    job.detailIndex = 1
   end
   -- 图鉴次数：最近 10 个无条件查询；更远的只有在“搜索/到达半径”内才查，
   -- 其余留空（列表显示 ?），避免对整屏实体做托管查询。
   -- 只记录不抓的特殊个体：在扫描阶段就记录并跳过，否则它们永远不会被选中、
   -- 也就永远记录不到。
-  if S.skipSpecial then
-    for _, row in ipairs(rows) do
-      if specialSkipped(row) then
-        recordManual(row)
-        if row.uuid then
-          S.skipMarks = S.skipMarks or {}
-          S.skipMarks["e" .. tostring(row.uuid)] = true
-        end
+  local radiusLimit = S.radius or 30
+  -- Final enrichment shares the row/reflection budget; it must not turn the
+  -- last slice into an unbounded burst of managed handbook queries.
+  while job.detailIndex <= #rows and budget > 0 do
+    if handled > 0 and now() - t0 >= 0.0015 then break end
+    local index = job.detailIndex
+    local row = rows[index]
+    job.detailIndex, handled, budget = index + 1, handled + 1, budget - 1
+    if specialSkipped(row) then
+      recordManual(row)
+      if row.uuid then
+        S.skipMarks = S.skipMarks or {}
+        S.skipMarks["e" .. tostring(row.uuid)] = true
       end
     end
-  end
-
-  local radiusLimit = S.radius or 30
-  for index, row in ipairs(rows) do
     if index > 10 and (row.distance or 0) > radiusLimit then
       row.dex, row.dex_source = nil, "trimmed"
     elseif row.dex == nil and row.pet_id and row.pet_id > 0 then
@@ -702,6 +723,7 @@ local function scanNear(radius)
       row.dex, row.dex_source = dexCount(row.pet_id, handle)
     end
   end
+  if job.detailIndex <= #rows then return cached.rows or rows, nil end
   S.scanCache = {at=now(), radius=radius, rows=rows, world=city}
   S.scanJob = nil
   return rows, nil
@@ -1005,7 +1027,9 @@ local function ballInventory()
         for _, row in ipairs(S.cardProbe) do
           local ok, count = pcall(function() return bag:getItemNumByItemId(row.id) end)
           if ok then row.count = tonumber(count) or 0 end
-          pushBall(list, row.id, row.count)
+          local forced = false
+          for _, extra in ipairs(EXTRA_CARD_IDS) do if extra == row.id then forced = true; break end end
+          pushBall(list, row.id, row.count, forced)
         end
       else
         -- 先查已知区间（每会话只查一次，结果缓存）；卡名查询已停用，不会再触发弹窗。
@@ -2660,7 +2684,10 @@ function S.tick(mode, radius, dexLimit, waitSeconds, weaken, hpPct, allowUnknown
         end
         -- 名单模式：只抓名单里的奇波，先活体后点位；不秒杀、不巡逻全图。
         local best, bestDistance
-        for _, candidate in ipairs(scanNear(math.max(radius, 120))) do
+        local nearby, scanError = scanNear(math.max(radius, 120))
+        if scanError then return "ERR|" .. clean(scanError) end
+        if S.scanJob then return "busy|正在扫描名单奇波" end
+        for _, candidate in ipairs(nearby) do
           local captured = candidate.uuid and S.visited["e" .. tostring(candidate.uuid)]
           if wanted(candidate) and not captured and not entityBlocked(candidate)
              and not (candidate.boss and S.skipBoss) then
@@ -3000,7 +3027,8 @@ function S.snapshot()
       if bag then pcall(function() ballCount = tonumber(bag:getItemNumByItemId(ball)) or 0 end) end
     end
     return string.format(
-      '{"ready":true,"phase":%s,"mode":%s,"ball":%d,"ballCount":%d,"ballSource":%s,"balls":[%s],"target":%s,"history":[%s],"stats":{"attempt":%d,"ok":%d,"fail":%d,"last":%s},"special":%s,"probe":%s,"capStage":%s,"capError":%s,"scanError":%s,"targets":[%s],"near":[%s],"manual":[%s],"killCount":%d,"tpCount":%d,"tpLog":[%s],"pointList":[%s],"log":[%s]}',
+      '{"ready":true,"scanning":%s,"phase":%s,"mode":%s,"ball":%d,"ballCount":%d,"ballSource":%s,"balls":[%s],"target":%s,"history":[%s],"stats":{"attempt":%d,"ok":%d,"fail":%d,"last":%s},"special":%s,"probe":%s,"capStage":%s,"capError":%s,"scanError":%s,"targets":[%s],"near":[%s],"manual":[%s],"killCount":%d,"tpCount":%d,"tpLog":[%s],"pointList":[%s],"log":[%s]}',
+      S.scanJob and "true" or "false",
       jsonString(S.phase or "idle"), jsonString(S.mode or "near"),
       ball, ballCount, jsonString(ballSource or ""),
       table.concat(ballRows, ","), targetJson, table.concat(history, ","),

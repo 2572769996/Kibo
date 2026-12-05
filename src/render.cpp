@@ -224,7 +224,7 @@ struct RenderBridge::State {
     std::atomic_bool enabled{}, ready{}, menu{true}, game_posted{}, destroyed{};
     std::atomic<HWND> window{};
     std::atomic_uint menu_binding{hotkeys::default_menu_key};
-    hotkeys::ShortcutState menu_shortcut, menu_close_shortcut; // shortcut_lock, Worker and Present.
+    hotkeys::ShortcutState menu_shortcut, menu_insert_shortcut, menu_close_shortcut; // shortcut_lock, Worker and Present.
     std::atomic_bool menu_request{};
     bool owner_menu{}, owns_capture{}; // Window owner thread only.
     std::array<bool, 256> game_keys{}, menu_keys{};
@@ -487,7 +487,7 @@ struct RenderBridge::State {
 
     void PollMenu() noexcept {
         if (!enabled.load(std::memory_order_acquire) || destroyed.load(std::memory_order_acquire)) return;
-        bool pressed{}, close_pressed{};
+        bool pressed{}, insert_pressed{}, close_pressed{};
         {
             ExclusiveLock guard(shortcut_lock);
             // 紧急放行：End 键走物理采样，游戏已经不吃按键时仍然有效。
@@ -501,12 +501,15 @@ struct RenderBridge::State {
             menu_focused.store(frame.active, std::memory_order_relaxed);
             const bool capturing = hotkeys::Capturing();
             pressed = hotkeys::ShortcutPressed(binding, menu_shortcut, frame, capturing);
+            constexpr hotkeys::Binding insert_binding{VK_INSERT};
+            if (binding.vk != VK_INSERT) frame.down[VK_INSERT] = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+            insert_pressed = hotkeys::ShortcutPressed(insert_binding, menu_insert_shortcut, frame, capturing);
             constexpr hotkeys::Binding close_binding{VK_END};
             if (binding.vk != VK_END) frame.down[VK_END] = (GetAsyncKeyState(VK_END) & 0x8000) != 0;
             close_pressed = hotkeys::ShortcutPressed(close_binding, menu_close_shortcut, frame, capturing);
         }
         if (close_pressed && menu.load(std::memory_order_acquire)) SetMenu(false);
-        else if (pressed) ToggleMenu();
+        else if (pressed || insert_pressed) ToggleMenu();
         else if (close_pressed) menu_input::RequestRestore();
     }
 

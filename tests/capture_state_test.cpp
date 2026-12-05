@@ -5,7 +5,7 @@
 namespace {
 int mine_cancellations{}, transfer_cancellations{};
 int teleports{}, current_world{1}, mine_scan_result{};
-bool transfer_pending{}, teleport_failure{}, mine_cancel_failure{};
+bool transfer_pending{}, teleport_failure{}, mine_cancel_failure{}, lua_failure{};
 std::vector<std::string> lua_calls;
 void Check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
@@ -15,7 +15,8 @@ void Check(bool ok, const char* message) {
 namespace kibo {
 bool Il2cpp::IsGameThread() const noexcept { return true; }
 void CloseMenuForAutomation() noexcept { std::abort(); }
-bool LuaBridge::Evaluate(std::string_view source, std::string& result, std::string&) const {
+bool LuaBridge::Evaluate(std::string_view source, std::string& result, std::string& error) const {
+    if (lua_failure) { error="scan bridge failed"; return false; }
     lua_calls.emplace_back(source); result="ok"; return true;
 }
 }
@@ -57,6 +58,9 @@ int main() {
         kibo::LuaBridge lua;
         state.initialized=state.bound=true; state.lua=&lua;
         std::string error;
+        lua_failure=true;
+        Check(!UiCommand("scan",{},error) && error=="scan bridge failed","scan failure was reported as success");
+        lua_failure=false;
         auto set=[&](std::string_view key, double value) { Check(Set(key,value,error),error.c_str()); };
         for (const auto [key,mode] : std::initializer_list<std::pair<std::string_view,int>>{
             {"nearMode",0},{"mapMode",1},{"dexMode",2},{"listMode",4},{"spotMode",5},{"killMode",6}}) {

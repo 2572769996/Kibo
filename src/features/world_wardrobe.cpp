@@ -29,9 +29,9 @@ bool legacy_player_known{},legacy_apply_pending{},legacy_export_pending{};
 ULONGLONG next_tick{};
 struct Bindings {
     void *clothes{}, *sync{}, *i32{}, *u32{}, *stream{};
-    void *avatar_field{}, *unlock_field{}, *table_offsets{}, *sex_field{};
+    void *avatar_field{}, *unlock_field{}, *sex_field{};
     const void *manager{}, *player{}, *adapter{}, *populate{}, *refresh{}, *sync_clothes{};
-    const void *table{}, *table_count{}, *msg_id{}, *clone{}, *serialize{}, *deserialize{};
+    const void *table{}, *table_count{}, *table_keys{}, *msg_id{}, *clone{}, *serialize{}, *deserialize{};
     const void *stream_ctor{}, *stream_bytes_ctor{}, *to_array{}, *base64{}, *unbase64{};
     const void *sync_ctor{}, *set_unlocks{}, *array_set{};
     std::uint16_t clothes_msg{}, preset_msg{};
@@ -244,15 +244,39 @@ Root EncodeIds(const std::vector<std::int32_t>& ids) {
     }
     return array;
 }
-void Unlock() {
+std::vector<std::int32_t> ClothingIds() {
     bool async = false;
     auto table = Hold(Call(b.table, nullptr, {&async}), "TDClothingItemTable.GetInstance");
-    Call(b.table_count, table->Get()); // Same lazy-table initialization as 0x1800507E0.
-    auto offsets = Hold(ReadRef(table->Get(), b.table_offsets), "TDClothingItemTable.m_DataOffset");
-    auto ids = Keys(offsets->Get());
-    std::erase_if(ids, [](int id) { return id <= 0; });
+    const int count = Value<int>(Call(b.table_count, table->Get()));
+    if (count <= 0 || count > 65536) Fail("Clothing table has no loaded rows or exceeds the table limit");
+    // JP's reader can keep IDs in the stream and leave m_DataOffset null.
+    // The table's own enumerator supports both storage forms.
+    auto iterator = Hold(Call(b.table_keys, table->Get()), "TDClothingItemTable.GetKeysEnumerator");
+    auto* klass = api->object_get_class(iterator->Get());
+    const auto* move = Method(klass, "MoveNext", {}, "System.Boolean");
+    const auto* current = Method(klass, "get_Current", {}, "System.Int32");
+    const auto* dispose = Method(klass, "Dispose", {}, "System.Void");
+    std::vector<std::int32_t> ids;
+    ids.reserve(count);
+    int seen{};
+    try {
+        while (Value<bool>(Call(move, iterator->Get()))) {
+            if (++seen > count) Fail("Clothing table changed during enumeration");
+            const auto id = Value<std::int32_t>(Call(current, iterator->Get()));
+            if (id > 0) ids.push_back(id);
+        }
+        if (seen != count) Fail("Clothing table enumeration is incomplete");
+    } catch (...) {
+        try { Call(dispose, iterator->Get()); } catch (...) {}
+        throw;
+    }
+    Call(dispose, iterator->Get());
     if (ids.empty()) Fail("Clothing table has no IDs");
     clothing_catalog_count=static_cast<unsigned>(ids.size());clothing_catalog_known=true;
+    return ids;
+}
+void Unlock() {
+    const auto ids = ClothingIds();
     auto array = EncodeIds(ids);
     auto response = Hold(api->object_new(b.sync));
     Call(b.sync_ctor, response->Get());
@@ -415,7 +439,7 @@ bool Initialize(Il2cpp& bridge, std::string& error) {
         b.sync_clothes = Method(player, "SyncClothesInfo", {"Protocal.Cs.SCClothesInfo"}, "System.Void");
         b.table = Method(table, "GetInstance", {"System.Boolean"}, "Azur.Gameplay.Table.TDClothingItemTable", true);
         b.table_count = Method(table, "get_count", {}, "System.Int32");
-        b.table_offsets = Field(table, "m_DataOffset", "System.Collections.Generic.Dictionary<System.Int32,System.Int32>");
+        b.table_keys = Method(table, "GetKeysEnumerator", {}, "@value");
         b.msg_id = Method(Class("", "NetMsgData"), "get_msgId", {}, "System.UInt16");
         auto* ids = Class("Protocal.ProtoID", "CSProtoIDType");
         b.clothes_msg = MessageId(ids, "CSProtoPlayerClothesInfoChange");
@@ -468,12 +492,7 @@ StatusSnapshot ReadSnapshot() {
         const auto unlocked=Value<int>(Call(unlocks->Get(),"get_Count",{},"System.Int32"));
         if(unlocked<0||unlocked>65536)Fail("Wardrobe unlocked count exceeds recovered table limit");
         result.unlocked_count=static_cast<unsigned>(unlocked);
-        if(!clothing_catalog_known){
-            bool async=false;auto table=Hold(Call(b.table,nullptr,{&async}), "TDClothingItemTable.GetInstance");Call(b.table_count,table->Get());
-            auto offsets=Hold(ReadRef(table->Get(),b.table_offsets), "TDClothingItemTable.m_DataOffset");auto ids=Keys(offsets->Get());
-            clothing_catalog_count=static_cast<unsigned>(std::count_if(ids.begin(),ids.end(),[](int id){return id>0;}));
-            clothing_catalog_known=true;
-        }
+        if(!clothing_catalog_known) ClothingIds();
         result.clothing_count=clothing_catalog_count;
         result.counts_known=true;
     }catch(const std::exception& e){

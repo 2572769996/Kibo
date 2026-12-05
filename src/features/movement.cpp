@@ -1162,7 +1162,7 @@ void CollectEsp(Display& frame,const EspProjection& projection,const Vec3& origi
     for(auto it=esp_entities.begin();it!=esp_entities.end() && frame.marks.size()<512;) {
         const int source=it->first.first;
         auto& cached=it->second;
-        if((it->first.first==0 && !esp_monsters) || (it->first.first==1 && !esp_items)) {++it;continue;}
+        if((source==0 && !esp_monsters && !esp_shiny) || (source==1 && !esp_items)) {++it;continue;}
         ++it;
         const auto position=cached.position;
         const float dx=position.x-origin.x,dy=position.y-origin.y,dz=position.z-origin.z;
@@ -1217,7 +1217,7 @@ void ApplyEsp() {
     } else {
         esp_projection_native=false;
     }
-    if(esp_monsters) RefreshEspSource(0,player,origin,now);
+    if(esp_monsters || esp_shiny) RefreshEspSource(0,player,origin,now);
     if(esp_items) RefreshEspSource(1,player,origin,now);
     RefreshEspPositions();
     CollectEsp(frame,projection,origin,now);
@@ -1478,8 +1478,8 @@ bool Set(std::string_view key,double value,std::string& error) {
         else if(key=="hideUi") { if(on) {try {ApplyUi();} catch(...) {RestoreUi();throw;}} else RestoreUi(); hide_ui=on; }
         else if(key=="customUid") { if(on) {try {EnableUid();if(!uid_on)ApplyUid();else RefreshUidLabels();} catch(...) {RestoreUid();throw;}} else RestoreUid(); uid_on=on; }
         else if(key=="esp") {if(!on) {ClearEspEntities();map_scan=MapScan{};std::scoped_lock lock(display_mutex);display.reset();} esp_on=on;}
-        else if(key=="espRange") { Require(value>=1 && value<=500,"ESP range must be 1..500");esp_range=static_cast<float>(value); }
-        else if(key=="espMonsters") {esp_monsters=on;if(!on) ClearEspSource(0);}
+        else if(key=="espRange") { Require(value>=1 && value<=1000,"ESP range must be 1..1000");esp_range=static_cast<float>(value); }
+        else if(key=="espMonsters") {esp_monsters=on;if(!on && !esp_shiny) ClearEspSource(0);}
         else if(key=="espItems") {esp_items=on;if(!on) ClearEspSource(1);}
         else if(key=="espBox") esp_boxes=on;
         else if(key=="espDirection") esp_lines=on;
@@ -1487,7 +1487,7 @@ bool Set(std::string_view key,double value,std::string& error) {
         else if(key=="espDist") esp_distance=on;
         else if(key=="espHp") esp_hp=on;
         else if(key=="espToughness") esp_toughness=on;
-        else if(key=="espShiny") esp_shiny=on;
+        else if(key=="espShiny") {esp_shiny=on;if(!on && !esp_monsters) ClearEspSource(0);}
         else if(key=="espChests") {esp_chests=on;next_map=0;}
         else if(key=="espTeleport") {esp_teleport=on;next_map=0;}
         else if(key=="collectGroup") {Require(value>=0 && value<=7 && value==std::floor(value),"Collection group must be 0..7");collect_group=static_cast<int>(value);}

@@ -130,6 +130,13 @@ result = tickMap()
 assert(S.scanJob and S.target == point, 'acquisition must wait for a complete scan')
 assert(next(S.visited) == nil, 'an unfinished scan must not mark the point visited')
 
+S.scanCache,S.scanJob,S.target,S.phase={},nil,nil,'idle'
+S.listT0,S.listWaitReached,S.listWaitPending=0,false,false
+S.setInputs('pet_target','','')
+result=S.tick(4,35,5,12,true,15,true,false,nil,nil,0,0,1,0,0,false,'',true,true)
+assert(S.scanJob and not result:match('^wait|'),
+  'list mode must finish the live scan before starting its respawn timer')
+
 local ballInventory = upvalue(S.snapshot, 'ballInventory')
 local inventoryTime = 100
 local inventoryCounts = {[1000001] = 3}
@@ -146,7 +153,8 @@ assert(#balls == 2 and balls[1].id == 1000001 and balls[1].count == 3
 inventoryCounts[1000001] = 0
 inventoryTime = 131
 balls = ballInventory()
-assert(#balls == 0, 'fallback inventory must refresh depleted card counts')
+assert(#balls == 1 and balls[1].id == 1000091 and balls[1].count == 0,
+  'fallback inventory must refresh depleted counts while retaining the extra zero-stock card')
 inventoryCounts[1000002] = 2
 S.setInputs(nil, nil, '1000002')
 inventoryTime = 132
