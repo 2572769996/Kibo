@@ -4,20 +4,22 @@
 
 # Kibo 奇波
 
-**《蓝色星原：旅谣》游戏工具**
+**《蓝色星原：旅谣》综合游戏内辅助 · 日服适配与双加载维护版**
 
-**由 [Cabbird 开发团队](https://github.com/CabbirdAP/Cabbird) 开源**
+由 [2572769996](https://github.com/2572769996) 维护，基于 [CabbirdAP/Kibo](https://github.com/CabbirdAP/Kibo) 持续合并功能、修复与日服适配
 
 <p align="center">
   <a href="#-快速上手">快速上手</a> ·
   <a href="#-功能介绍">功能介绍</a> ·
   <a href="#-配置与数据">配置与数据</a> ·
   <a href="#-从源码构建">从源码构建</a> ·
-  <a href="https://github.com/CabbirdAP/Kibo">GitHub</a>
+  <a href="https://github.com/2572769996/Kibo/releases">下载运行包</a> ·
+  <a href="https://github.com/2572769996/Cabbird">配套 Cabbird</a> ·
+  <a href="https://github.com/2572769996/Kibo">GitHub</a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.0-ff9f43" alt="Version 1.0.0" />
+  <a href="https://github.com/2572769996/Kibo/releases"><img src="https://img.shields.io/github/v/release/2572769996/Kibo?color=ff9f43" alt="Kibo Release" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0078D6?logo=windows" alt="Windows x64" />
   <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus" alt="C++20" />
   <img src="https://img.shields.io/badge/runtime-IL2CPP%20%2B%20Lua-000000?logo=unity" alt="IL2CPP and Lua" />
@@ -28,11 +30,20 @@
 
 ---
 
-## 🙏 特别鸣谢
+## 🔗 本仓库与配套项目
 
-**[Cabbird 开发团队](https://github.com/CabbirdAP/Cabbird)** 脱掉 [ElainaAL/ElainaAP](https://github.com/ElainaAL/ElainaAP) 的 VMProtect 壳并反编译，顺手修了一堆坑、补全完善，就有了现在的 Kibo。
+这是由 **2572769996 独立维护的 Kibo 分支**，主要围绕日服客户端、上游功能移植、双加载兼容与性能优化进行维护。上游项目与原作者的贡献在文末保留鸣谢。
 
-看兄弟一直不好意思放源码，这边替你开源一下，感谢兄弟的科技，不用谢🫡
+本账号同时维护两套可独立使用、也可配合加载的辅助：
+
+| 项目 | 定位 | 主要用途 |
+| --- | --- | --- |
+| **本仓库 Kibo** | 一体化游戏内辅助 | 在统一菜单中使用战斗、移动、探索、外观、剧情和家园工具 |
+| **[Cabbird](https://github.com/2572769996/Cabbird)** | 插件平台与辅助工具 | 按需启用插件，使用姿态与相机工具、状态条、地图标记、试用奇波和家园资料工具等 |
+
+Kibo 启动器提供 **同时加载 Cabbird** 入口，将两套 Core 加载到同一个游戏进程。两边的运行包、配置和功能开关分别管理，搭配步骤见下文。
+
+本分支包含日服客户端识别及配套兼容资料，也保留现有的国服、国际服入口。具体功能仍受游戏版本、场景与 Profile 校验结果影响；源码适配与构建通过不代表所有功能均已完成日服实机验证。
 
 ## ✨ 功能介绍
 
@@ -59,17 +70,21 @@ Kibo 提供中文游戏内菜单，将战斗、移动、探索、外观和家园
 ## 🚀 快速上手
 
 > [!TIP]
-> 使用完整运行包，解压后运行 `KiboLauncher.exe`。系统需已安装 Visual C++ x64 运行库。
+> 从[本仓库 Releases](https://github.com/2572769996/Kibo/releases) 下载 `Kibo-<版本>-runtime.zip` 完整运行包，解压后运行 `KiboLauncher.exe`。系统需已安装 Visual C++ x64 运行库。
 
-1. 打开启动器的 **启动** 页，选择客户端，确认 **启动器目录** 指向官方 `launcher.exe` 所在目录，**游戏目录** 直接包含 `AzurPromilia.exe`。
+1. 打开启动器的 **启动** 页，选择对应客户端（日服选择日服），确认 **启动器目录** 指向对应官方启动器所在目录（日服为 `AZUPRO_JP_Gamelauncher.exe`，其他客户端为 `launcher.exe`），**游戏目录** 直接包含所选客户端的游戏 EXE（日服为 `AzurPromiliaJP.exe`）。
 2. 确认游戏已退出，点击 **启动并附加**，通过官方启动器正常进入游戏。
 3. Kibo 菜单加载后默认显示。游戏窗口处于前台时，默认按 `PageUp` 显示或隐藏菜单，按 `End` 可关闭菜单。已保存的自定义菜单键继续有效。
 4. 在对应页面按需开启功能、调整参数；菜单热键可在 **设置 → 热键 → 呼出菜单** 中修改。
 5. 更新运行包前退出游戏和启动器，并备份自己的配置、皮肤记录与传送点。
 
-需要同时使用 Cabbird 时，如果两者当前使用同一菜单快捷键，先在 Kibo 启动器的 **设置 → 启动设置** 更换 Kibo 的菜单键。然后在 **启动** 页勾选 **同时加载 Cabbird**，选择 Cabbird 完整运行包目录，确认游戏已退出，再点击 **启动并双注入**。两份 Core 在同一次启动流程中加载。
+### 同时使用 Kibo 与 Cabbird
 
-
+1. 分别下载本账号维护的 [Kibo 运行包](https://github.com/2572769996/Kibo/releases)和 [Cabbird 运行包](https://github.com/2572769996/Cabbird/releases)，各自完整解压。
+2. 确认游戏已退出，在 Kibo 启动器 **启动** 页勾选 **同时加载 Cabbird**，选择含 `CabbirdLauncher.exe` 与 `Cabbird/` 子目录的 Cabbird 运行包根目录。
+3. 点击 **启动并双注入**，通过官方启动器进入游戏。此流程已加载两套 Core，无需再用 Cabbird 启动器重复附加。
+4. Kibo 默认使用 `PageUp` 呼出菜单，Cabbird 默认使用 `Insert`。已保存的自定义键优先；若两边改成了同一按键，请先在各自启动器的 **设置 → 启动设置** 中分开绑定。
+5. Kibo 功能在自身菜单中管理；Cabbird 插件在 **插件 > 已安装** 中启用。两边有重叠能力时，同类功能优先只启用一边，例如飞行、移速、全局速度、帧率和自动交互，避免重复修改相同游戏状态。
 
 ## 💾 配置与数据
 
@@ -123,7 +138,7 @@ cmake --install .build/windows-vs2022 --config RelWithDebInfo --prefix dist --co
 
 ## ⚙️ 自动构建与发布
 
-GitHub Actions 沿用 Cabbird 的 Windows 流程。推送代码或提交 PR 后，工作流会编译并上传运行文件；推送 `v1.0.0` 这样的版本标签后，自动生成更新日志、打包并发布 Release，调试符号单独保存在 Actions 产物中。仅修改 Markdown 文档时跳过构建。
+[本仓库 GitHub Actions](https://github.com/2572769996/Kibo/actions) 使用 Windows 构建流程。推送代码或提交 PR 后，工作流会编译并上传运行文件；推送 `vX.Y.Z` 格式的版本标签后，自动生成更新日志、打包并发布到[本仓库 Releases](https://github.com/2572769996/Kibo/releases)，调试符号单独保存在 Actions 产物中。仅修改 Markdown 文档时跳过构建。
 
 Actions 产物与 Release 中的 `Kibo-<版本>-runtime.zip` 均为**完整运行包**。解压后运行根目录的 `KiboLauncher.exe`，首次使用时选择游戏与官方启动器路径。包内附带中文默认配置，不包含个人游戏路径、功能配置、皮肤记录、测试夹具或调试符号。
 
@@ -158,6 +173,7 @@ Actions 产物与 Release 中的 `Kibo-<版本>-runtime.zip` 均为**完整运�
 
 采用 [AGPL-3.0-only](LICENSE)，第三方声明见 [NOTICE](NOTICE)。感谢以下开源项目：
 
+- [CabbirdAP/Kibo](https://github.com/CabbirdAP/Kibo) 与 Cabbird 开发团队 — Kibo 上游项目与基础功能
 - [Cabbird](https://github.com/CabbirdAP/Cabbird) — 启动器、手工映射与兼容接口
 - [Dear ImGui](https://github.com/ocornut/imgui) — 图形界面
 - [MinHook](https://github.com/TsudaKageyu/minhook) — 函数 Hook
