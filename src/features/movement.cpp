@@ -1035,9 +1035,15 @@ struct EspSource {
 std::map<std::pair<int,int>,EspEntity> esp_entities;
 std::array<EspSource,2> esp_sources;
 FrameWorkCursor<std::pair<int,int>> esp_position_cursor,esp_detail_cursor;int esp_world{};
+ManagedObject* esp_projection_camera{};
+float esp_projection_width{},esp_projection_height{};
+ULONGLONG esp_projection_next_check{};
+bool esp_projection_native{};
 void ClearEspEntities() {
     esp_entities.clear();esp_sources={};esp_world=0;esp_position_cursor.Reset();esp_detail_cursor.Reset();
     rendered_entities.clear();renderer_type.Reset();
+    esp_projection_camera=nullptr;esp_projection_width=esp_projection_height=0;
+    esp_projection_next_check=0;esp_projection_native=false;
 }
 void ClearEspSource(int source) {
     esp_sources[source]=EspSource{};
@@ -1173,6 +1179,7 @@ void ApplyEsp() {
     const int city=Value<int>("world.id",world.Get());
     if(city!=esp_world) {ClearEspEntities();esp_world=city;}
     auto player=PlayerNow();const auto origin=Value<Vec3>("movement.position",player.movement);
+    const auto now=GetTickCount64();
     Display frame;frame.marks.reserve(256);
     frame.width=static_cast<float>(Value<int>("camera.width",camera.Get()));
     frame.height=static_cast<float>(Value<int>("camera.height",camera.Get()));
@@ -1181,13 +1188,20 @@ void ApplyEsp() {
     if(methods["camera.view"] && methods["camera.projection"]) {
         projection.view=Value<esp::Matrix4>("camera.view",camera.Get());
         projection.projection=Value<esp::Matrix4>("camera.projection",camera.Get());
-        // Verify the fast path against the actual camera, including nonstandard viewports.
-        auto probe=origin;auto actual=Value<Vec3>("camera.project",camera.Get(),{&probe});
-        const auto projected=esp::ProjectPoint(probe,projection.view,projection.projection,frame.width,frame.height);
-        projection.native=esp::Finite(actual) && esp::Finite(projected) &&
-            std::fabs(actual.x-projected.x)<0.5f && std::fabs(actual.y-projected.y)<0.5f && std::fabs(actual.z-projected.z)<0.01f;
+        if(esp_projection_camera!=camera.Get() || esp_projection_width!=frame.width ||
+            esp_projection_height!=frame.height || now>=esp_projection_next_check) {
+            // Recheck periodically so the native projection path stays correct after camera changes.
+            auto probe=origin;auto actual=Value<Vec3>("camera.project",camera.Get(),{&probe});
+            const auto projected=esp::ProjectPoint(probe,projection.view,projection.projection,frame.width,frame.height);
+            esp_projection_native=esp::Finite(actual) && esp::Finite(projected) &&
+                std::fabs(actual.x-projected.x)<0.5f && std::fabs(actual.y-projected.y)<0.5f && std::fabs(actual.z-projected.z)<0.01f;
+            esp_projection_camera=camera.Get();esp_projection_width=frame.width;esp_projection_height=frame.height;
+            esp_projection_next_check=now+1000;
+        }
+        projection.native=esp_projection_native;
+    } else {
+        esp_projection_native=false;
     }
-    const auto now=GetTickCount64();
     if(esp_monsters) RefreshEspSource(0,player,origin,now);
     if(esp_items) RefreshEspSource(1,player,origin,now);
     RefreshEspPositions();
