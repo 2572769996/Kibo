@@ -700,6 +700,10 @@ bool esp_hp{},esp_toughness{},esp_shiny{};
 bool esp_chests{},esp_teleport{};
 struct MapMark { Vec3 position; int group{}; std::string label; int id{}; bool complete{},active{true}; int extra_id{}; };
 std::vector<MapMark> map_marks; int map_world{}; ULONGLONG next_map{};
+int collect_target_id{};
+int collect_target_world{}, mine_collection_status{};
+bool collect_next_mine{};
+std::string mine_collection_error;
 FrameWorkRequest collect_next_scan;
 Root collect_next_map;
 int collect_next_world{};
@@ -971,20 +975,27 @@ void AppendCollectionCreatures(std::vector<MapMark>& candidates) {
 }
 std::string Lower(std::string value) {for(auto& c:value)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return value;}
 std::string CollectNextFromMap() {
+    const int group=collect_next_mine?3:collect_group;
+    const bool available=collect_next_mine||collect_available;
     std::vector<MapMark> candidates=map_marks;
-    if(!collect_group || collect_group==5) AppendCollectionCreatures(candidates);
-    if(!collect_group || collect_group==5) MergeCollectionExtras(candidates,map_world);
-    const auto transfer_unlocks=!collect_group || collect_group==6 ?
+    if(!group || group==5) AppendCollectionCreatures(candidates);
+    if(!group || group==5) MergeCollectionExtras(candidates,map_world);
+    const auto transfer_unlocks=!group || group==6 ?
         game_snapshot::ReadTransferUnlocks(*api,map_world) : std::map<int,bool>{};
     const auto player=PlayerNow();const auto origin=Value<Vec3>("movement.position",player.movement);
     const auto needle=Lower(collect_keyword);const MapMark* selected{};float nearest=std::numeric_limits<float>::infinity();
     for(const auto& entry:candidates) {
-        if(collect_visited[map_world].contains(entry.id) || (collect_group && entry.group!=collect_group)) continue;
+        if(collect_visited[map_world].contains(entry.id) || (group && entry.group!=group)) continue;
         if(entry.group==6) {
             const auto unlock=transfer_unlocks.find(entry.id);
             if(unlock==transfer_unlocks.end() || (collect_available && (unlock->second || !entry.active))) continue;
-        } else if(collect_available && (entry.complete || !entry.active)) continue;
-        if(!needle.empty() && Lower(entry.label).find(needle)==std::string::npos && std::to_string(entry.id).find(needle)==std::string::npos) continue;
+        } else if(available && (entry.complete || !entry.active)) continue;
+        if(collect_next_mine) {
+            bool mineral=false;
+            for(const auto word:{"矿","鉱","鉄","採掘","石","铜","銅"})
+                if(entry.label.find(word)!=std::string::npos) {mineral=true;break;}
+            if(!mineral) continue;
+        } else if(!needle.empty() && Lower(entry.label).find(needle)==std::string::npos && std::to_string(entry.id).find(needle)==std::string::npos) continue;
         const float x=entry.position.x-origin.x,y=entry.position.y-origin.y,z=entry.position.z-origin.z;
         const float distance=x*x+y*y+z*z;
         if(std::isfinite(distance) && distance<nearest) {nearest=distance;selected=&entry;}
@@ -1001,6 +1012,8 @@ std::string CollectNextFromMap() {
         target={static_cast<float>(x),static_cast<float>(y),static_cast<float>(z)};
     }
     if(!world_map::GroundTeleport(target.x,target.y,target.z,true,200,error)) Fail(error);
+    collect_target_id = selected->id;
+    collect_target_world = map_world;
     collect_visited[map_world].insert(selected->id);
     if(selected->extra_id) collect_visited[map_world].insert(selected->extra_id);
     return selected->label+" ("+std::to_string(selected->id)+")";
@@ -1376,6 +1389,39 @@ void BindRuntimeMetadata() {
 }
 }
 
+bool CollectionTargetCleared() {
+    Game();
+    if (collect_next_scan.Pending()) return false;
+    if (!collect_target_id) return true;
+    Root world(Call("world.instance"));
+    if(!world.Get() || Value<int>("world.id",world.Get())!=collect_target_world) return true;
+    Root service(Call("world.service"));
+    Root map(Ref(service.Get(),"map","Azur.Gameplay.World.Service.Map.MapService"));
+    Require(map.Get()!=nullptr,"World map service is unavailable");
+    return Value<bool>("map.complete",map.Get(),{&collect_target_id}) ||
+        !Value<bool>("map.active",map.Get(),{&collect_target_id});
+}
+
+bool CollectNextMine(std::string& error) {
+    return Guard("collectNext",error,[]{
+        Game();
+        Require(!collect_next_scan.Pending(),"Collection target scan is already running");
+        CollectNext();
+        collect_next_mine=true;
+        mine_collection_status=0;mine_collection_error.clear();
+    });
+}
+
+int MineCollectionStatus(std::string& error) {
+    Game();error=mine_collection_error;return mine_collection_status;
+}
+
+void CancelMineCollection() {
+    Game();
+    if(collect_next_mine) CancelCollectNext();
+    collect_next_mine=false;mine_collection_status=0;mine_collection_error.clear();
+}
+
 bool Initialize(Il2cpp& context,std::string& error) {
     if(initialized && api!=&context) {error="Stop movement before replacing its IL2CPP runtime";return false;}
     api=&context;
@@ -1520,11 +1566,14 @@ bool Tick(std::string& action_output) {
     bool action_completed{};
     if(collect_next_scan.Pending()) {
         if(!Guard("collectNext",error,[]{RefreshMap();})) {
+            if(collect_next_mine) {mine_collection_status=-1;mine_collection_error=error;collect_next_mine=false;}
             CancelCollectNext();
             action_output=error;
             action_completed=true;
         } else if(collect_next_scan.Finish(map_scan.active)) {
-            if(!Guard("collectNext",error,[&]{action_output=CollectNextFromMap();})) action_output=error;
+            const bool success=Guard("collectNext",error,[&]{action_output=CollectNextFromMap();});
+            if(!success) action_output=error;
+            if(collect_next_mine) {mine_collection_status=success?1:-1;mine_collection_error=error;collect_next_mine=false;}
             collect_next_map.Reset();collect_next_world=0;
             action_completed=true;
         }
@@ -1574,6 +1623,7 @@ bool Stop(std::string& error) {
         original_fov=nullptr;original_dodge=nullptr;original_mount_stamina=original_pet_stamina=nullptr;
         original_fade3=nullptr;original_fade4=nullptr;original_uid_tmp=original_uid_internal=original_uid_ui=nullptr;
         original_uid_tmp_enable=original_uid_tmp_ui_enable=original_uid_ui_enable=nullptr;
+        collect_next_mine=false;mine_collection_status=0;mine_collection_error.clear();
         initialized=false;api=nullptr;
     });
 }

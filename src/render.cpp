@@ -601,6 +601,12 @@ struct RenderBridge::State {
                     if (mouse && !self->ForwardMouse(message, key, visible)) return message == WM_XBUTTONDOWN || message == WM_XBUTTONDBLCLK ? TRUE : 0;
                     if (keyboard) {
                         const auto event = hotkeys::DecodeKeyEvent(message, key, flags);
+                        // 小键盘/Insert 等按键继续交给上一个 WndProc（Carbird 等覆盖层的热键），
+                        // 避免 Kibo 吞掉消息后别的覆盖层收不到。Kibo 自己的热键走 Raw Input，不受影响。
+                        if ((event.vk >= VK_NUMPAD0 && event.vk <= VK_DIVIDE) || event.vk == VK_INSERT) {
+                            return original ? CallWindowProcW(original, hwnd, message, key, flags)
+                                            : DefWindowProcW(hwnd, message, key, flags);
+                        }
                         if (!self->ForwardKey(event, flags, visible)) return 0;
                     }
                 }

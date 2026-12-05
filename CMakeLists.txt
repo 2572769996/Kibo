@@ -149,3 +149,26 @@ install(FILES "${nlohmann_json_SOURCE_DIR}/LICENSE.MIT" DESTINATION Kibo/third_p
 if(MSVC)
     install(FILES "$<TARGET_PDB_FILE:kibo_payload>" DESTINATION symbols COMPONENT Symbols)
 endif()
+install(DIRECTORY tools/release_bot tools/craft_bot DESTINATION Kibo/tools COMPONENT GameRuntime
+    PATTERN "__pycache__" EXCLUDE)
+find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
+set(KIBO_AUTOMATION_BUILD "${CMAKE_CURRENT_BINARY_DIR}/automation")
+file(GLOB_RECURSE KIBO_AUTOMATION_SOURCES CONFIGURE_DEPENDS
+    tools/release_bot/*.py tools/release_bot/templates/*.png
+    tools/craft_bot/*.py tools/craft_bot/templates/*.png)
+add_custom_command(OUTPUT "${KIBO_AUTOMATION_BUILD}/ready.stamp"
+    COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_automation.ps1"
+        -Python "${Python3_EXECUTABLE}" -BuildDirectory "${KIBO_AUTOMATION_BUILD}"
+    DEPENDS ${KIBO_AUTOMATION_SOURCES} tools/build_automation.ps1 tools/kibo_automation.py tools/automation_requirements.txt
+    VERBATIM)
+add_custom_target(kibo_automation ALL DEPENDS "${KIBO_AUTOMATION_BUILD}/ready.stamp")
+add_dependencies(kibo_payload kibo_automation)
+install(DIRECTORY "${KIBO_AUTOMATION_BUILD}/dist/KiboAutomation/" DESTINATION Kibo/tools/automation COMPONENT GameRuntime)
+if(BUILD_TESTING)
+    add_executable(kibo_automation_process_test EXCLUDE_FROM_ALL tests/automation_process_test.cpp)
+    target_include_directories(kibo_automation_process_test PRIVATE include)
+    target_compile_definitions(kibo_automation_process_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+    target_compile_options(kibo_automation_process_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+    add_test(NAME kibo_automation_process_test COMMAND kibo_automation_process_test)
+    add_test(NAME kibo_automation_bots_test COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/automation_bots_test.py")
+endif()

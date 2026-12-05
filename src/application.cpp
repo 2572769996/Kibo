@@ -136,6 +136,7 @@ struct Application::Impl {
     };
 
     explicit Impl(const std::filesystem::path& root) : runtime_root(root), settings_path(root / L"kibo-settings.json"), teleport_points(root) {
+        capture::SetStorageDirectory(root);
         const auto document = Json::parse(catalog::json);
         auto specifications = Json::array({
             Json{{"id", "app.master"}, {"group", "General"}, {"label", "Master switch"}, {"kind", "toggle"},
@@ -160,7 +161,7 @@ struct Application::Impl {
             if (feature.at("kind") == "toggle" || feature.at("kind") == "action") {
                 const auto prefix = "hotkey." + id;
                 const auto key = feature.value("key", "");
-                desired.emplace(prefix + ".vk", key == "mapTeleport" ? 84.0 : (key == "menu" ? static_cast<double>(hotkeys::default_menu_key) : 0.0));
+                desired.emplace(prefix + ".vk", key == "mapTeleport" ? 84.0 : (key == "menu" ? static_cast<double>(hotkeys::default_menu_key) : (key == "recordSpot" ? 118.0 : (key == "recordWaitPoint" ? 117.0 : 0.0))));
                 desired.emplace(prefix + ".mod", 0.0);
                 desired.emplace(prefix + ".hold", false);
                 hotkey_states.emplace(id, hotkeys::State{});
@@ -534,9 +535,23 @@ struct Application::Impl {
     }
     void PollHotkeys() {
         const auto frame = hotkeys::ReadFrame();
+        static bool end_was_down = false;
+        const bool end_down = (GetAsyncKeyState(VK_END) & 0x8000) != 0;
+        const bool panic = end_down && !end_was_down && frame.active;
+        if (panic) {
+            std::string panic_error;
+            capture::Set("enabled", 0.0, panic_error);
+            world_map::CancelTransfer(panic_error);
+            if (renderer) renderer->SetMenuVisible(false);
+        }
+        end_was_down = end_down;
         const bool menu_owns_input = renderer && renderer->MenuOwnsInput();
         const bool input_allowed = !menu_owns_input && !text_input_active.load(std::memory_order_acquire) && !hotkeys::Capturing();
         std::lock_guard lock(mutex);
+        if (panic) {
+            desired.at("catch.enabled") = false;
+            ++intent_revision;
+        }
         for (const auto& feature : features) {
             const auto kind = feature.at("kind").get<std::string>();
             if (kind != "toggle" && kind != "action") continue;
@@ -1514,13 +1529,19 @@ std::string Application::DetectedClientRegion() const {
     if (id.starts_with("jp")) return "jp";
     return "unknown";
 }
-void Application::SetLogSink(LogSink sink) noexcept { impl_->log = sink; }
+void Application::SetLogSink(LogSink sink) noexcept { impl_->log = sink; capture::SetLogSink(sink); }
 void Application::SetStopHandler(void (*handler)(void*), void* context) {
     std::lock_guard lock(impl_->mutex);
     impl_->stop_handler = handler;
     impl_->stop_context = context;
 }
-void Application::SetRenderer(RenderBridge* renderer) noexcept { impl_->renderer = renderer; }
+static RenderBridge* g_automation_renderer{};
+
+void Application::SetRenderer(RenderBridge* renderer) noexcept { impl_->renderer = renderer; g_automation_renderer = renderer; }
+
+void CloseMenuForAutomation() noexcept {
+    if (g_automation_renderer) g_automation_renderer->SetMenuVisible(false);
+}
 void Application::SetTelemetry(TelemetryClient* telemetry) noexcept { impl_->telemetry = telemetry; }
 void Application::ObserveTelemetryFeature(std::string_view feature_id) noexcept {
     if (impl_->telemetry) impl_->telemetry->ObserveFeature(feature_id);

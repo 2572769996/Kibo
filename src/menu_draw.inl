@@ -135,6 +135,25 @@ void Application::Draw() {
                 explanation(id, p, {ImGui::CalcItemWidth(), ImGui::GetCursorScreenPos().y - p.y});
                 ImGui::PopID();
             };
+            auto intInput = [&](const char* id, const char* label, int minimum, int maximum) {
+                const auto* feature = find(id); if (!feature) return;
+                ImGui::PushID(id);
+                ImGui::BeginDisabled(!ready_for(*feature));
+                const auto p = ImGui::GetCursorScreenPos();
+                ImGui::PushFont(menu::GetFont(menu::Font::Body)); ImGui::TextUnformatted(label); ImGui::PopFont();
+                ImGui::Dummy({0, 2});
+                int value = static_cast<int>(std::lround(Number(state.desired.at(id))));
+                ImGui::SetNextItemWidth(ImGui::CalcItemWidth());
+                if (ImGui::InputInt("##int", &value)) {
+                    value = std::clamp(value, minimum, maximum);
+                    state.desired.at(id) = static_cast<double>(value);
+                    changed();
+                }
+                ImGui::Dummy({0, 6});
+                ImGui::EndDisabled();
+                explanation(id, p, {ImGui::CalcItemWidth(), ImGui::GetCursorScreenPos().y - p.y});
+                ImGui::PopID();
+            };
             auto input = [&](const char* id, const char* hint) {
                 const auto* feature = find(id); if (!feature) return;
                 std::array<char, 1024> buffer{};
@@ -615,26 +634,97 @@ void Application::Draw() {
                     }
                 }
                 {
-                    menu::Card card("ct_mode", "自动星结捕捉");
+                    menu::Card card("ct_mode", "自动星结捕捉（模式选择 + 通用参数）");
                     toggle("catch.enabled", "启用自动捕捉");
+                    toggle("catch.resumeTimer", "关闭后再开：延续上一个计时（关掉=清空计时重开）", false);
+                    toggle("catch.killOnFull", "满仓转杀怪（关掉 = 满仓放生）", false);
+                    toggle("catch.autoRelease", "跑完后按阈值自动放生（调用外部脚本）", false);
+                    toggle("catch.autoCraft", "跑完后按阈值自动制作星结卡", false);
+                    intInput("catch.releaseThreshold", "奇波数量超过这个值就放生", 0, 600);
+                    intInput("catch.craftThreshold", "星结卡低于这个值就制作", 0, 999999);
+                    {
+                        menu::SmallText("制作脚本命令（{result} 会替换成结果文件路径）", menu::muted);
+                        static std::array<char, 512> craft_buf{};
+                        const auto& craft_command = std::get<std::string>(state.desired.at("catch.craftCommand"));
+                        if (craft_buf[0] == '\0' && !craft_command.empty())
+                            std::copy_n(craft_command.data(), std::min(craft_command.size(), craft_buf.size() - 1), craft_buf.data());
+                        ImGui::SetNextItemWidth(card.Width() - 6 * scale);
+                        if (ImGui::InputTextWithHint("##ctcraftcmd", "python craft_bot.py --once --result {result}", craft_buf.data(), craft_buf.size())) {
+                            state.desired.at("catch.craftCommand") = std::string(craft_buf.data());
+                            changed();
+                        }
+                    }
+                    {
+                        menu::SmallText("放生资质：t1=天赋平平 t2=略有才能 t3=充满潜力 t4=天资出众 t5=天赋异禀", menu::muted);
+                        static std::array<char, 64> talents_buf{};
+                        const auto& talents = std::get<std::string>(state.desired.at("catch.releaseTalents"));
+                        if (talents_buf[0] == '\0' && !talents.empty())
+                            std::copy_n(talents.data(), std::min(talents.size(), talents_buf.size() - 1), talents_buf.data());
+                        ImGui::SetNextItemWidth(card.Width() - 6 * scale);
+                        if (ImGui::InputTextWithHint("##cttalents", "t1,t2", talents_buf.data(), talents_buf.size())) {
+                            state.desired.at("catch.releaseTalents") = std::string(talents_buf.data());
+                            changed();
+                        }
+                    }
+                    {
+                        menu::SmallText("放生脚本命令（{result}/{talents} 会被替换）", menu::muted);
+                        static std::array<char, 512> release_buf{};
+                        const auto& release_command = std::get<std::string>(state.desired.at("catch.releaseCommand"));
+                        if (release_buf[0] == '\0' && !release_command.empty())
+                            std::copy_n(release_command.data(), std::min(release_command.size(), release_buf.size() - 1), release_buf.data());
+                        ImGui::SetNextItemWidth(card.Width() - 6 * scale);
+                        if (ImGui::InputTextWithHint("##ctreleasecmd", "python release_bot.py --once --talents {talents} --result {result}", release_buf.data(), release_buf.size())) {
+                            state.desired.at("catch.releaseCommand") = std::string(release_buf.data());
+                            changed();
+                        }
+                    }
                     const bool catchMap = std::get<bool>(state.desired.at("catch.mapMode"));
                     const bool catchDex = std::get<bool>(state.desired.at("catch.dexMode"));
-                    const float modeWidth = (card.Width() - 8 * scale) * .5f;
+                    const bool catchSpot = std::get<bool>(state.desired.at("catch.spotMode"));
+                    const bool catchKill = std::get<bool>(state.desired.at("catch.killMode"));
+                    const float modeWidth = (card.Width() - 24 * scale) / 4.0f;
                     if (menu::ChoiceButton("指定全图", {modeWidth, 30 * scale}, catchMap)) {
                         state.desired.at("catch.mapMode") = true;
                         state.desired.at("catch.dexMode") = false;
+                        state.desired.at("catch.spotMode") = false;
+                        state.desired.at("catch.killMode") = false;
                         changed();
                     }
                     ImGui::SameLine(0, 8 * scale);
                     if (menu::ChoiceButton("图鉴未满", {modeWidth, 30 * scale}, catchDex)) {
                         state.desired.at("catch.mapMode") = false;
                         state.desired.at("catch.dexMode") = true;
+                        state.desired.at("catch.spotMode") = false;
+                        state.desired.at("catch.killMode") = false;
+                        changed();
+                    }
+
+                    ImGui::SameLine(0, 8 * scale);
+                    if (menu::ChoiceButton("定点捕捉", {modeWidth, 30 * scale}, catchSpot)) {
+                        state.desired.at("catch.mapMode") = false;
+                        state.desired.at("catch.dexMode") = false;
+                        state.desired.at("catch.spotMode") = true;
+                        state.desired.at("catch.killMode") = false;
+                        changed();
+                    }
+                    ImGui::SameLine(0, 8 * scale);
+                    if (menu::ChoiceButton("定点杀怪", {modeWidth, 30 * scale}, catchKill)) {
+                        state.desired.at("catch.mapMode") = false;
+                        state.desired.at("catch.dexMode") = false;
+                        state.desired.at("catch.spotMode") = false;
+                        state.desired.at("catch.killMode") = true;
                         changed();
                     }
                     ImGui::Dummy({0, 4});
+                    {
+                        const float half = (card.Width() - 8 * scale) * .5f;
+                        action_button("catch.exportTargets", "导出奇波名单", {half, 26 * scale}, false);
+                        ImGui::SameLine(0, 8 * scale);
+                        action_button("catch.importTargets", "导入奇波名单", {half, 26 * scale}, false);
+                    }
+                    action_button("catch.probeUI", "界面诊断（写 ui-probe.txt）", {card.Width(), 26 * scale}, false);
+                    ImGui::Dummy({0, 4});
                     rule(4);
-                    number("catch.radius", "搜索 / 到达半径", "%.0f m", 5, 120);
-                    number("catch.waitSeconds", "协议等待回执", "%.0f s", 1, 30);
                     number("catch.ball", "星结卡 ID（0=自动取游戏当前）", "%.0f", 0.0f, 99999999.0f);
                     {
                         // 可用星结卡 ID：只走输入框（逗号分隔，留空 = 全部可用）
@@ -652,36 +742,7 @@ void Application::Draw() {
                     number("catch.tpDelay", "瞬移后延迟", "%.1f s", 0.0f, 15.0f);
                     number("catch.capDelay", "两次捕捉间隔", "%.1f s", 0.0f, 60.0f);
                     toggle("catch.allowUnknown", "图鉴次数未知时也尝试", false);
-                    toggle("catch.skipBoss", "不抓 BOSS（推荐）", false);
-                    toggle("catch.pointOnce", "点位只传一次（落地即标记）", false);
-                    toggle("catch.killNonSpecial", "秒杀：指定奇波里的非特殊个体", false);
-                    toggle("catch.killDexFull", "秒杀：图鉴已满的奇物", false);
-                    toggle("catch.requireCatchable", "先确认可星结再提交（避免弹窗卡死）", false);
                     toggle("catch.muteToasts", "屏蔽全部游戏提示弹窗", false);
-                    toggle("catch.killOthers", "秒杀：指定全图里的非目标/非特殊个体", false);
-                    toggle("catch.killSkipUnfilled", "秒杀时跳过图鉴未满的（只清已满）", false);
-                    toggle("catch.skipSpecial", "特殊个体只记录（不抓不杀）", false);
-                    number("catch.killHits", "秒杀：每次命中次数", "%.0f 次", 1, 10);
-                    number("catch.killRadius", "秒杀半径", "%.0f m", 5, 60);
-                    if (std::get<bool>(state.desired.at("catch.skipSpecial"))) {
-                        const int mask = static_cast<int>(Number(state.desired.at("catch.specialMask")));
-                        const char* kinds[5] = {"异色", "闪光", "闪光异色", "星彩", "闪光星彩"};
-                        menu::SmallText("记录哪些类型：", menu::muted);
-                        for (int index = 0; index < 5; ++index) {
-                            const int bit = 1 << index;
-                            const bool on = mask == 0 ? false : (mask & bit) != 0;
-                            if (index) ImGui::SameLine(0, 6 * scale);
-                            char chip[64]{};
-                            std::snprintf(chip, sizeof(chip), on ? "\u2713 %s" : "%s", kinds[index]);
-                            if (menu::Button(chip, {0, 22 * scale}, false)) {
-                                state.desired.at("catch.specialMask") = static_cast<double>(mask ^ bit);
-                                changed();
-                            }
-                        }
-                        if (mask == 0) menu::SmallText("（未选任何类型 = 记录全部）", menu::muted);
-                    }
-                    toggle("catch.mapUnfilled", "指定全图时也抓图鉴未满的其它奇波", false);
-                    toggle("catch.skipAir", "跳过空中奇波（高度差 > 12m）", false);
                     toggle("catch.autoEnter", "登录页自动进入游戏", false);
                     rule(4);
                     {
@@ -690,7 +751,6 @@ void Application::Draw() {
                         action_button("catch.scan", "刷新附近奇波", {half_action, 30 * scale}, false);
                         ImGui::SetCursorScreenPos(menu::Add(start, {half_action + 8 * scale, 0}));
                         action_button("catch.reset", "重置已访问", {card.Width() - half_action - 8 * scale, 30 * scale}, false);
-                        ImGui::SetCursorScreenPos(menu::Add(start, {0, 36 * scale}));
                         action_button("catch.probe", "图鉴/背包探测（结果写日志）", {card.Width(), 28 * scale}, false);
                         if (menu::Button("复制诊断信息（剪贴板）", {card.Width(), 28 * scale}, false)) {
                             // 一键把状态卡里的全部信息拼成可直接粘贴的文本
@@ -763,8 +823,126 @@ void Application::Draw() {
                             ImGui::SetClipboardText(text.c_str());
                             state.ui_commands.push_back({{"type", "catch"}, {"action", "scan"}});
                         }
+                        action_button("catch.runRelease", "立即放生（测试）", {half_action, 28 * scale}, false);
+                        ImGui::SameLine(0, 8 * scale);
+                        action_button("catch.runCraft", "立即制作（测试）", {half_action, 28 * scale}, false);
+
                     }
                 }
+                if (std::get<bool>(state.desired.at("catch.mapMode"))) {
+                    menu::Card card("ct_map", "指定全图：按名单/图鉴抓全图目标");
+                    number("catch.mapRadius", "搜索 / 到达半径", "%.0f m", 5, 120);
+                    number("catch.mapWait", "协议等待回执", "%.0f s", 1, 30);
+                    toggle("catch.skipBoss", "不抓 BOSS（推荐）", false);
+                    toggle("catch.pointOnce", "点位只传一次（落地即标记）", false);
+                    toggle("catch.killNonSpecial", "秒杀：指定奇波里的非特殊个体", false);
+                    toggle("catch.killDexFull", "秒杀：图鉴已满的奇物", false);
+                    toggle("catch.requireCatchable", "先确认可星结再提交（避免弹窗卡死）", false);
+                    toggle("catch.killOthers", "秒杀：指定全图里的非目标/非特殊个体", false);
+                    toggle("catch.killSkipUnfilled", "秒杀时跳过图鉴未满的（只清已满）", false);
+                    toggle("catch.skipSpecial", "特殊个体只记录（不抓不杀）", false);
+                    number("catch.killHits", "秒杀：每次命中次数", "%.0f 次", 1, 10);
+                    number("catch.killRadius", "秒杀半径", "%.0f m", 5, 60);
+                    if (std::get<bool>(state.desired.at("catch.skipSpecial"))) {
+                        const int mask = static_cast<int>(Number(state.desired.at("catch.specialMask")));
+                        const char* kinds[5] = {"异色", "闪光", "闪光异色", "星彩", "闪光星彩"};
+                        menu::SmallText("记录哪些类型：", menu::muted);
+                        for (int index = 0; index < 5; ++index) {
+                            const int bit = 1 << index;
+                            const bool on = mask == 0 ? false : (mask & bit) != 0;
+                            if (index) ImGui::SameLine(0, 6 * scale);
+                            char chip[64]{};
+                            std::snprintf(chip, sizeof(chip), on ? "\u2713 %s" : "%s", kinds[index]);
+                            if (menu::Button(chip, {0, 22 * scale}, false)) {
+                                state.desired.at("catch.specialMask") = static_cast<double>(mask ^ bit);
+                                changed();
+                            }
+                        }
+                        if (mask == 0) menu::SmallText("（未选任何类型 = 记录全部）", menu::muted);
+                    }
+                    toggle("catch.mapUnfilled", "指定全图时也抓图鉴未满的其它奇波", false);
+                    toggle("catch.skipAir", "跳过空中奇波（高度差 > 12m）", false);
+                }
+                if (std::get<bool>(state.desired.at("catch.dexMode"))) {
+                    menu::Card card("ct_dex", "图鉴未满：只抓图鉴次数未满的奇波");
+                    number("catch.dexRadius", "搜索 / 到达半径", "%.0f m", 5, 120);
+                    number("catch.dexWait", "协议等待回执", "%.0f s", 1, 30);
+                    toggle("catch.skipBoss", "不抓 BOSS（推荐）", false);
+                    toggle("catch.skipAir", "跳过空中奇波（高度差 > 12m）", false);
+                }
+                if (std::get<bool>(state.desired.at("catch.killMode"))) {
+                    menu::Card card("ct_kill", "定点杀怪：到点后清理普通奇波，闪光奇波捕捉");
+                    number("catch.spotKillRadius", "击杀扫描半径", "%.0f m", 5, 120);
+                    toggle("catch.groupKill", "群体击杀（一次拉多只）", false);
+                    number("catch.spotKillHits", "每 tick 命中次数", "%.0f 次", 1, 10);
+                    toggle("catch.recordSpecialOnly", "特殊个体只记录（不抓不杀）", false);
+                    action_button("catch.exportSpecialRecords", "导出特殊记录", {card.Width(), 26 * scale}, false);
+                    action_button("catch.clearSpecialRecords", "清空特殊记录", {card.Width(), 26 * scale}, false);
+                    menu::SmallText("普通/BOSS 击杀，特殊（非 BOSS）捕捉；跑完同样按阈值放生/制作。", menu::muted);
+                    toggle("catch.idleMine", "等待时自动挖矿（当前世界）", false);
+                    number("catch.idleMineReturn", "提前返回记录点", "%.0f 秒", 5, 120);
+                    action_button("catch.mineTest", "挖矿测试（传送下一个矿）", {card.Width(), 28 * scale}, false);
+                }
+                if (std::get<bool>(state.desired.at("catch.spotMode"))) {
+                    menu::Card card("ct_spot", "定点捕捉：F7 记录 → 到点等加载 → 批量捕捉");
+                    menu::SmallText("按 F7 记录刷新点，最后一个是待机点；到点最多等 10 秒加载，抓完等刷新。", menu::muted);
+                    ImGui::Dummy({0, 4});
+                    {
+                        const float half = (card.Width() - 8 * scale) * .5f;
+                        action_button("catch.recordSpot", "记录当前点（F7）", {half, 30 * scale}, false);
+                        ImGui::SameLine(0, 8 * scale);
+                        action_button("catch.clearSpots", "清空记录点", {card.Width() - half - 8 * scale, 30 * scale}, false, menu::red);
+                        ImGui::Dummy({0, 4});
+                        action_button("catch.exportSpots", "导出点位 JSON", {half, 28 * scale}, false);
+                        ImGui::SameLine(0, 8 * scale);
+                        action_button("catch.importSpots", "导入点位 JSON", {card.Width() - half - 8 * scale, 28 * scale}, false);
+                        ImGui::Dummy({0, 4});
+                    }
+                    number("catch.spotRadius", "点内扫描半径", "%.0f m", 5, 500);
+                    number("catch.spotStagger", "两次投掷间隔", "%.1f s", 0.1, 10);
+                    number("catch.spotAttempts", "同一只最多尝试", "%.0f 次", 1, 100);
+                    number("catch.spotSettleSeconds", "到点后等待加载", "%.0f 秒", 2, 60);
+                    toggle("catch.idleMine", "等待时自动挖矿（当前世界）", false);
+                    number("catch.idleMineReturn", "提前返回记录点", "%.0f 秒", 5, 120);
+                    action_button("catch.mineTest", "挖矿测试（传送下一个矿）", {card.Width(), 28 * scale}, false);
+                    {
+                        menu::SmallText("一轮完成后待机（秒，0=立即下一轮）", menu::muted);
+                        int wait_value = static_cast<int>(Number(state.desired.at("catch.respawnSeconds")));
+                        ImGui::SetNextItemWidth(card.Width() - 6 * scale);
+                        if (ImGui::InputInt("##ctspotrespawn", &wait_value, 10, 60)) {
+                            wait_value = std::clamp(wait_value, 0, 7200);
+                            state.desired.at("catch.respawnSeconds") = static_cast<double>(wait_value);
+                            changed();
+                        }
+                    }
+                    toggle("catch.spotBatch", "批量投掷（关掉=一只一只抓）", false);
+                    toggle("catch.verifyCapture", "抓到后确认真的进了图鉴", false);
+                    if (catchReady) {
+                        char line[160]{};
+                        std::snprintf(line, sizeof(line), "当前世界 %lld 个点（最后一个是待机点）",
+                            static_cast<long long>(integer_value(catching, "spotSpawns")));
+                        menu::SmallText(line, menu::secondary);
+                        if (catching.contains("spotList") && catching["spotList"].is_array() && !catching["spotList"].empty()) {
+                            ImGui::BeginChild("ct_spot_scroll", {0, 150 * scale}, ImGuiChildFlags_None, ImGuiWindowFlags_NoSavedSettings);
+                            for (const auto& spot : catching["spotList"]) {
+                                if (!spot.is_object()) continue;
+                                const auto index = integer_value(spot, "index");
+                                char row[192]{};
+                                std::snprintf(row, sizeof(row), "#%lld   %.0f , %.0f",
+                                    static_cast<long long>(index + 1), spot.value("x", 0.0), spot.value("z", 0.0));
+                                ImGui::PushID(static_cast<int>(index) + 1000);
+                                menu::SmallText(row, menu::muted);
+                                ImGui::SameLine();
+                                if (menu::Button("删除", {56 * scale, 20 * scale}, false))
+                                    state.ui_commands.push_back({{"type", "catch"}, {"action", "deleteSpot"},
+                                        {"name", std::to_string(index)}});
+                                ImGui::PopID();
+                            }
+                            ImGui::EndChild();
+                        }
+                    }
+                }
+
                 {
                     menu::Card card("ct_list", "附近奇波（点击「添加」加入全图目标）");
                     const bool hasNear = catching.contains("near") && catching["near"].is_array() && !catching["near"].empty();
@@ -859,6 +1037,10 @@ void Application::Draw() {
                         catch_name.fill(0);
                     }
                     ImGui::EndDisabled();
+                    ImGui::SameLine(0, 8 * scale);
+                    action_button("catch.exportTargets", "导出名字", {80 * scale, 28 * scale}, false);
+                    ImGui::SameLine(0, 8 * scale);
+                    action_button("catch.importTargets", "导入名字", {80 * scale, 28 * scale}, false);
                 }
                 if (catchReady && catching.contains("pointList") && catching["pointList"].is_array() && !catching["pointList"].empty()) {
                     menu::Card card("ct_points", "全图点位（最近 30 个 · 已传送会标记）");
