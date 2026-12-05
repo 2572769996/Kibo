@@ -770,6 +770,11 @@ public:
         return state_;
     }
 
+    [[nodiscard]] bool UsesTraditionalFont() const {
+        std::scoped_lock lock(state_mutex_);
+        return state_.translator != nullptr && state_.translator->locale() == cabbird::Locale::ZhTw;
+    }
+
     void SelectGameDirectory(std::filesystem::path directory) {
         {
             std::scoped_lock lock(state_mutex_);
@@ -2633,15 +2638,17 @@ void DrawLanguageSettings(const LauncherActions& actions, const LauncherSnapshot
     DrawSettingsSection(translator, cabbird::MessageId::LauncherSectionLanguage);
     ImGui::TextUnformatted(Text(translator, cabbird::MessageId::SettingsLanguage));
     constexpr std::array languages{cabbird::LanguagePreference::Auto,
-        cabbird::LanguagePreference::ZhCn, cabbird::LanguagePreference::EnUs};
+        cabbird::LanguagePreference::ZhCn, cabbird::LanguagePreference::ZhTw,
+        cabbird::LanguagePreference::EnUs};
     const std::array labels{Text(translator, cabbird::MessageId::SettingsAutomatic),
         Text(translator, cabbird::MessageId::SettingsSimplifiedChinese),
+        Text(translator, cabbird::MessageId::SettingsTraditionalChinese),
         Text(translator, cabbird::MessageId::SettingsEnglish)};
     const auto preference = cabbird::ParseLanguagePreference(snapshot.language).preference;
     int selected = static_cast<int>(std::ranges::find(languages, preference) - languages.begin());
     cabbird::glass::SegmentedOptions options;
     options.height = 46.0f; options.padding_x = 26.0f; options.scale = g_launcher_dpi_scale;
-    if (snapshot.busy) options.disabled_mask = 0x7;
+    if (snapshot.busy) options.disabled_mask = 0xF;
     if (cabbird::glass::SegmentedControl("launcher-language", labels, selected, options))
         actions.set_language(languages[static_cast<std::size_t>(selected)]);
 }
@@ -3472,9 +3479,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int) {
     }
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    bool traditional_font = locale.locale == cabbird::Locale::ZhTw;
     static_cast<void>(unitymem::ConfigureCabbirdUiFontAtlas(runtime_root,
         unitymem::CabbirdUiFontBake{.scales = kLauncherFontScales, .icons = kLauncherIcons,
-            .tight_atlas = true, .symbol_blocks = false}));
+            .tight_atlas = true, .symbol_blocks = false, .traditional = traditional_font}));
     g_launcher_dpi_scale = DpiScale(GetDpiForWindow(window));
     ApplyLauncherDpiScale();
     ImGuiIO& io = ImGui::GetIO();
@@ -3538,6 +3546,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int) {
         }
         previous_frame = now - due < period ? due : now;
         if (graphics.render_target == nullptr && !CreateRenderTarget(graphics)) continue;
+        const bool wants_traditional = controller.UsesTraditionalFont();
+        if (traditional_font != wants_traditional) {
+            ImGui_ImplDX11_InvalidateDeviceObjects();
+            static_cast<void>(unitymem::ConfigureCabbirdUiFontAtlas(runtime_root,
+                unitymem::CabbirdUiFontBake{.scales = kLauncherFontScales, .icons = kLauncherIcons,
+                    .tight_atlas = true, .symbol_blocks = false, .traditional = wants_traditional}));
+            if (ImGui_ImplDX11_CreateDeviceObjects())
+                unitymem::ReleaseCabbirdUiFontAtlas(unitymem::CabbirdUiFontRetention::Minimal);
+            traditional_font = wants_traditional;
+            ApplyLauncherDpiScale();
+            graphics.redraw_required = true;
+        }
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();

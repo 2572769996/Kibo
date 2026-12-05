@@ -15,5 +15,12 @@ Third-party components:
   nlohmann/json 3.11.3 — https://github.com/nlohmann/json — MIT
   miniz 3.0.2 — https://github.com/richgel999/miniz — MIT
   Noto Sans CJK SC Regular 2.004 — https://github.com/notofonts/noto-cjk — OFL-1.1
+  jf open huninn 2.1 — https://github.com/justfont/open-huninn-font — OFL-1.1
+
+Traditional Chinese UI translations and the initial Core i18n implementation
+were contributed by liuyuns2 in the Kibo 1.2.1 TW integration package.
+Starlink card icons, rarity frames and prismatic frames are integrated from
+that package's A/B sources and patches, with contributions credited there to
+夜雨 and 吴瞳. The nine bundled card images originate from the game.
 
 Full third-party license texts are included in third_party/licenses/.

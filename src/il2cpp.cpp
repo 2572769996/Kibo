@@ -1,3 +1,4 @@
+#include "kibo/kibo_i18n.hpp"
 #include "kibo/il2cpp.hpp"
 #include "cabbird/artifact_crypto.hpp"
 #include <array>
@@ -533,23 +534,23 @@ bool Il2cpp::GameplayReady(std::string& error) const {
     if (!IsGameThread()) { error = "World readiness requires the Game thread"; return false; }
     if (!readiness_world_)
         readiness_world_ = FindClassInImage("Assembly-CSharp", "Lens.Gameplay.Modules.Azur", "AzurWorld");
-    if (!readiness_world_) { error = "等待游戏世界元数据"; return false; }
+    if (!readiness_world_) { error = KT("等待游戏世界元数据"); return false; }
     if (!readiness_created_) readiness_created_ = FindField(readiness_world_, "<WorldCreated>k__BackingField", "System.Boolean", true);
     if (!readiness_exiting_) readiness_exiting_ = FindField(readiness_world_, "<IsExiting>k__BackingField", "System.Boolean", true);
     if (!readiness_instance_) readiness_instance_ = FindField(readiness_world_, "m_Instance", "Lens.Gameplay.Modules.Azur.AzurWorld", true);
     if (!readiness_player_) readiness_player_ = FindField(readiness_world_, "<playerMgr>k__BackingField", "Azur.Gameplay.PlayerModule.PlayerManager", true);
     if (!readiness_created_ || !readiness_exiting_ || !readiness_instance_ || !readiness_player_) {
-        error = "等待游戏世界生命周期字段"; return false;
+        error = KT("等待游戏世界生命周期字段"); return false;
     }
     bool created{}, exiting{};
     field_static_get_value(readiness_created_, &created);
-    if (!created) { error = "等待进入游戏世界"; return false; }
+    if (!created) { error = KT("等待进入游戏世界"); return false; }
     field_static_get_value(readiness_exiting_, &exiting);
-    if (exiting) { error = "等待游戏世界切换完成"; return false; }
+    if (exiting) { error = KT("等待游戏世界切换完成"); return false; }
     ManagedObject *instance{}, *player{};
     field_static_get_value(readiness_instance_, &instance);
     field_static_get_value(readiness_player_, &player);
-    if (!instance || !player) { error = "等待游戏世界与玩家管理器"; return false; }
+    if (!instance || !player) { error = KT("等待游戏世界与玩家管理器"); return false; }
     return true;
 }
 

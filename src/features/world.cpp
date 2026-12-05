@@ -1,3 +1,4 @@
+#include "kibo/kibo_i18n.hpp"
 #include "kibo/features/world.hpp"
 #include "kibo/features/appearance_unlock_policy.hpp"
 #include "kibo/il2cpp.hpp"
@@ -1351,7 +1352,7 @@ bool Build(std::string& error) {
     if(store_root&&store_root->Get()!=store&&!Restore(error))return false;
     if(!store_root)store_root=std::make_unique<ManagedRoot>(*api,store);
     auto* hero_map=Read(store,sb.hero_dictionary);
-    if(!hero_map){waiting_for_attributes=true;error="等待已有角色列表加载，请稍候";return false;}
+    if(!hero_map){waiting_for_attributes=true;error=KT("等待已有角色列表加载，请稍候");return false;}
     if(!build_stamp.map||build_stamp.map->Get()!=hero_map){
         build_stamp={};build_stamp.map=std::make_unique<ManagedRoot>(*api,hero_map);
         build_stamp.klass=api->object_get_class(hero_map);
@@ -1383,12 +1384,12 @@ bool Build(std::string& error) {
         if(!seed||(seed>>56)!=1){if((guid>>56)==1||!seed)seed=guid;}
         const auto level=Read32(hero,sb.hero_stats[0]);if(Read(hero,v.borrowed[1])&&(!template_hero||level>best)){template_hero=hero;best=level;}}
     owned_known=true;
-    if(!seed||!template_hero){waiting_for_attributes=true;error="等待已有角色的属性数据加载，加载完成后自动继续";return false;}
+    if(!seed||!template_hero){waiting_for_attributes=true;error=KT("等待已有角色的属性数据加载，加载完成后自动继续");return false;}
     ManagedRoot tr(*api,template_hero);
     auto* all=Call(v.all,nullptr,nullptr,error);if(!all||!error.empty())return false;
     std::uint32_t catalog_count{};
     if(!Integer(Call(Method(api->object_get_class(all),"get_Count",{},"System.Int32"),all,nullptr,error),catalog_count)||!error.empty())return false;
-    if(!catalog_count){waiting_for_attributes=true;error="等待角色配置数据加载，加载完成后自动继续";return false;}
+    if(!catalog_count){waiting_for_attributes=true;error=KT("等待角色配置数据加载，加载完成后自动继续");return false;}
     const bool complete=List(all,"System.Int32",[&](ManagedObject* entry,std::uint32_t){
         std::uint32_t config{};if(!Integer(entry,config))return false;
         if(!config||config==199998||config==199999||config==100001||config==100002||configs.contains(config))return true;
@@ -2058,7 +2059,7 @@ std::string BuildingName(ManagedObject* build, std::uint32_t fallback_id) {
             }
         }
     }
-    if (name.empty()) name = "建筑 #" + std::to_string(b.build_id ? Read32(build, b.build_id) : fallback_id);
+    if (name.empty()) name = KT("建筑 #") + std::to_string(b.build_id ? Read32(build, b.build_id) : fallback_id);
     if (b.build_level) if (const auto level = Read32(build, b.build_level)) name += " Lv." + std::to_string(level);
     return name;
 }
@@ -2151,7 +2152,7 @@ std::string Snapshot() {
                     const bool claim = can_reward || (total && amount >= total);
                     const bool due = claim || (finish && finish <= now_unix);
                     production.push_back({{"name", name}, {"amount", amount}, {"total", total}, {"finishUnix", finish},
-                        {"canReward", claim}, {"status", due ? "可收取" : "生产中"}});
+                        {"canReward", claim}, {"status", due ? "可收取" : KT("生产中")}});
                 }
                 if (!error.empty()) break;
                 if (can_reward && production.size() == before)

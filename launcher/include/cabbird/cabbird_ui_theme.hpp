@@ -120,6 +120,7 @@ struct CabbirdUiFontBake final {
     std::span<const char32_t> icons{};
     bool tight_atlas{false};
     bool symbol_blocks{true};
+    bool traditional{false};
 };
 [[nodiscard]] bool ConfigureCabbirdUiFontAtlas(
     const std::filesystem::path& runtime_root = {}) noexcept;
@@ -129,7 +130,7 @@ struct CabbirdUiFontBake final {
 // variant never opens files, including when a source was unavailable, and
 // retains prepared inputs for subsequent device/atlas rebuilds.
 [[nodiscard]] bool PrepareCabbirdUiFontSources(
-    const std::filesystem::path& runtime_root = {}) noexcept;
+    const std::filesystem::path& runtime_root = {}, bool traditional = false) noexcept;
 [[nodiscard]] bool ConfigureCabbirdUiFontAtlasFromMemory(
     const std::filesystem::path& runtime_root = {},
     const CabbirdUiFontBake& bake = {}) noexcept;

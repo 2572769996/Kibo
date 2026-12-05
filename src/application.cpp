@@ -1,4 +1,5 @@
 #include "kibo/application.hpp"
+#include "kibo/kibo_i18n.hpp"
 #include "kibo/features/battle.hpp"
 #include "kibo/features/catch.hpp"
 #include "kibo/features/movement.hpp"
@@ -144,7 +145,7 @@ struct Application::Impl {
             Json{{"id", "app.storyFocus"}, {"group", "General"}, {"label", "Story focus"}, {"kind", "toggle"},
                  {"default", false}, {"backend", "app"}, {"key", "storyFocus"}, {"gate", "none"}},
             Json{{"id", "app.uiScale"}, {"group", "General"}, {"label", "UI scale"}, {"kind", "number"},
-                 {"default", 1.0}, {"min", 0.8}, {"max", 1.5}, {"backend", "app"}, {"key", "uiScale"}, {"gate", "none"}},
+                 {"default", 1.0}, {"min", 0.8}, {"max", 2.0}, {"backend", "app"}, {"key", "uiScale"}, {"gate", "none"}},
             // 菜单窗口占屏幕可用区域的比例：1.0 为铺满，0.8 是默认的留边尺寸，内容等比缩放。
             Json{{"id", "app.uiFill"}, {"group", "General"}, {"label", "Window size"}, {"kind", "number"},
                  {"default", 0.8}, {"min", 0.3}, {"max", 1.0}, {"backend", "app"}, {"key", "uiFill"}, {"gate", "none"}},
@@ -1049,7 +1050,7 @@ struct Application::Impl {
                     continue;
                 }
                 if (!std::get<bool>(values.at("app.master")) || std::get<bool>(values.at("app.storyFocus"))) {
-                    UiCommandResult(type, "当前总开关或剧情专注模式不允许执行此操作"); continue;
+                    UiCommandResult(type, KT("当前总开关或剧情专注模式不允许执行此操作")); continue;
                 }
                 if (type == "teleportPoints" && action == "teleport") {
                     TeleportPoints::Position point;
@@ -1057,7 +1058,7 @@ struct Application::Impl {
                         int current{};
                         std::string scene_error;
                         if (game_snapshot::CurrentWorldId(api, current, scene_error) && point.scene && point.scene != current)
-                            result = "坐标点属于其他地图；已按原版仅应用坐标，未切换地图";
+                            result = KT("坐标点属于其他地图；已按原版仅应用坐标，未切换地图");
                         if (!movement::Teleport(point.x, point.y, point.z, error)) result.clear();
                     }
                 } else if (type == "collection" && action == "selectOverviewMap") {
@@ -1072,14 +1073,14 @@ struct Application::Impl {
                 } else if (type == "collection" && action == "refresh") {
                     ResetModuleSchedules("utilities");
                     WakeModuleSchedules("utilities");
-                    if (game_snapshot::RefreshCollection(api, lua, error)) result = "已开始扫描";
+                    if (game_snapshot::RefreshCollection(api, lua, error)) result = KT("已开始扫描");
                     next_selection_capture = 0;
                 } else if (type == "collection" && action == "teleport") {
                     game_snapshot::CollectionTarget point;
                     if (game_snapshot::ValidateCollectionTarget(api, command.at("id").get<int>(), command.at("worldId").get<int>(), point, error)) {
                         if (world_map::GroundTeleport(point.x, point.y, point.z, true, 200, error)) {
                             game_snapshot::MarkCollectionVisited(point.id, point.world_id);
-                            result = "已提交传送";
+                            result = KT("已提交传送");
                         }
                     }
                 } else if (type == "puzzle") {
@@ -1094,7 +1095,7 @@ struct Application::Impl {
                             return item.id == command.at("id").get<int>() && item.worldmap_id == command.at("worldmapId").get<int>();
                         });
                         if (target == list.items.end()) error = "解密目标已不在当前地图列表中";
-                        else if (world_map::GroundTeleport(target->x, target->y, target->z, true, 200, error)) result = "已提交传送";
+                        else if (world_map::GroundTeleport(target->x, target->y, target->z, true, 200, error)) result = KT("已提交传送");
                     } else if (world_puzzle::ActionForUnit(action, command.at("id").get<int>(), error)) result = "已提交";
                 } else if (type == "catch") {
                     if (capture::UiCommand(action, command.value("name", std::string()), error)) result = "已更新捕捉目标";

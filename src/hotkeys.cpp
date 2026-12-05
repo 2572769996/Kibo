@@ -1,3 +1,4 @@
+#include "kibo/kibo_i18n.hpp"
 #include "kibo/hotkeys.hpp"
 #include "kibo/menu.hpp"
 #include <imgui.h>
@@ -279,7 +280,7 @@ bool DrawBinding(const char* id, Binding& binding, bool allow_hold, float width,
         if (binding.modifiers & 1) label += "Ctrl+";
         if (binding.modifiers & 2) label += "Shift+";
         if (binding.modifiers & 4) label += "Alt+";
-        label += binding.vk ? KeyName(binding.vk) : "未绑定";
+        label += binding.vk ? KeyName(binding.vk) : KT("未绑定");
     }
     if (menu::PillButton("binding", label.c_str(), {width * scale, height * scale}, menu::purple, false, listening)) {
         if (listening) CancelCapture();

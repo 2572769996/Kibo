@@ -24,6 +24,7 @@ bool CollectionTargetCleared();
 // Dedicated mining requests preserve the user's collection filters; -1 failed, 0 scanning, 1 teleported.
 bool CollectNextMine(std::string& error);
 int MineCollectionStatus(std::string& error);
+// Cancel the mining scan and its own transfer; throws if restoration must be retried.
 void CancelMineCollection();
 bool MarkCollectionVisited(int world_id, int id) noexcept;
 struct CollectionExtra {

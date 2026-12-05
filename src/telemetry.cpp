@@ -1,5 +1,7 @@
 #include "kibo/telemetry.hpp"
 #include "kibo/product.hpp"
+#include "kibo/kibo_i18n.hpp"
+#include "kibo/ui_locale.hpp"
 
 #include <Windows.h>
 #include <bcrypt.h>
@@ -330,7 +332,7 @@ TelemetryOptions LoadTelemetryOptions(const std::filesystem::path& runtime_root)
             if (!doc.is_object()) continue;
             if (const auto lang = doc.find("language"); lang != doc.end() && lang->is_string()) {
                 const auto value = lang->get<std::string>();
-                if (value == "en-US" || value == "zh-CN") options.language = value;
+                options.language = i18n::ResolveUserUiLanguage(value).name;
             }
             if (const auto selected = doc.find("selectedClient"); selected != doc.end() && selected->is_string()) {
                 const auto value = selected->get<std::string>();
@@ -350,6 +352,7 @@ TelemetryOptions LoadTelemetryOptions(const std::filesystem::path& runtime_root)
             break;
         }
     } catch (...) {}
+    i18n::SetLocaleFromName(options.language);
     return options;
 }
 
@@ -368,7 +371,7 @@ void ReportLauncherUsage(const TelemetryOptions& options,
         constexpr std::array<std::string_view, 6> themes{
             "moss", "aurora", "ember", "paper", "cabbirdhub", "custom"};
         if (!options.enabled || stop.stop_requested() ||
-            (options.language != "en-US" && options.language != "zh-CN") ||
+            (options.language != "en-US" && options.language != "zh-CN" && options.language != "zh-TW") ||
             !ValidLauncherClient(usage.client) ||
             std::ranges::find(themes, usage.theme) == themes.end() ||
             !ParseEndpoint(options, endpoint)) return;
@@ -458,7 +461,7 @@ public:
     void Run(std::stop_token stop) {
         Endpoint endpoint;
         if (!options.enabled ||
-            (options.language != "en-US" && options.language != "zh-CN") ||
+            (options.language != "en-US" && options.language != "zh-CN" && options.language != "zh-TW") ||
             !ParseEndpoint(options, endpoint)) return;
         const auto identity = options.identity_file.empty() ? DefaultIdentityFile() : options.identity_file;
         const auto client = LoadIdentity(identity, stop);

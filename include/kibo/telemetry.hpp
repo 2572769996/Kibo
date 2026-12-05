@@ -20,7 +20,7 @@ struct TelemetryOptions {
     // Empty selects the per-Windows-user LocalAppData identity shared across Kibo installations.
     // Its file creation timestamp is sent as firstStartedAt (UTC, whole seconds).
     std::filesystem::path identity_file;
-    // Effective UI locale ("zh-CN" or "en-US").
+    // Effective UI locale ("zh-CN", "zh-TW", or "en-US").
     std::string language{"zh-CN"};
     // Game region ("cn", "global", "jp", or "unknown").
     std::string client{"unknown"};

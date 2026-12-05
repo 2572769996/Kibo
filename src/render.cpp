@@ -151,6 +151,23 @@ std::uint32_t PhysicalKey(const hotkeys::KeyEvent& event, LPARAM flags) noexcept
     return event.vk;
 }
 
+std::vector<unsigned char> ReadFontFile(const std::filesystem::path& path) {
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return {};
+    LARGE_INTEGER size{};
+    std::vector<unsigned char> bytes;
+    if (GetFileSizeEx(file, &size) && size.QuadPart > 0 &&
+        size.QuadPart <= (std::numeric_limits<int>::max)()) {
+        try { bytes.resize(static_cast<std::size_t>(size.QuadPart)); }
+        catch (...) { CloseHandle(file); throw; }
+        DWORD read{};
+        if (!ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read != bytes.size()) bytes.clear();
+    }
+    CloseHandle(file);
+    return bytes;
+}
+
 std::vector<unsigned char> LoadFont() {
     wchar_t directory[MAX_PATH]{};
     const UINT length = GetWindowsDirectoryW(directory, MAX_PATH);
@@ -158,20 +175,7 @@ std::vector<unsigned char> LoadFont() {
     constexpr const wchar_t* names[]{L"\\Fonts\\msyh.ttc", L"\\Fonts\\msyhl.ttc",
         L"\\Fonts\\simhei.ttf", L"\\Fonts\\simsun.ttc"};
     for (const auto* name : names) {
-        const std::wstring path = std::wstring(directory) + name;
-        const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
-            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE) continue;
-        LARGE_INTEGER size{};
-        std::vector<unsigned char> bytes;
-        if (GetFileSizeEx(file, &size) && size.QuadPart > 0 &&
-            size.QuadPart <= (std::numeric_limits<int>::max)()) {
-            try { bytes.resize(static_cast<std::size_t>(size.QuadPart)); }
-            catch (...) { CloseHandle(file); throw; }
-            DWORD read{};
-            if (!ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read != bytes.size()) bytes.clear();
-        }
-        CloseHandle(file);
+        auto bytes = ReadFontFile(std::wstring(directory) + name);
         if (!bytes.empty()) return bytes;
     }
     return {};
@@ -239,11 +243,14 @@ struct RenderBridge::State {
     bool raw_mouse_active{}, virtual_mouse_valid{}; // Render thread only.
     ImVec2 virtual_mouse{};
     std::vector<unsigned char> font;
+    std::vector<unsigned char> rounded_font;
+    std::filesystem::path asset_root;
     ComPtr<IDXGISwapChain> chain;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> device_context;
     ComPtr<ID3D11RenderTargetView> target;
     ComPtr<ID3D11ShaderResourceView> product_icon;
+    std::vector<ComPtr<ID3D11ShaderResourceView>> card_icon_views;
     ImGuiContext* imgui{};
 
     static bool WriteSlot(Route& route, bool install) noexcept {
@@ -731,6 +738,8 @@ struct RenderBridge::State {
         win32_ready = dx11_ready = false;
         menu::product_icon = 0;
         product_icon.Reset();
+        menu::card_icons.clear();
+        card_icon_views.clear();
         target.Reset();
         device_context.Reset();
         device.Reset();
@@ -752,13 +761,27 @@ struct RenderBridge::State {
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NoMouseCursorChange;
-        if (!font.empty()) menu::InstallFonts(font.data(), static_cast<int>(font.size()));
+        menu::InstallFonts(font.data(), static_cast<int>(font.size()), 2.0f,
+            rounded_font.data(), static_cast<int>(rounded_font.size()));
         menu::ApplyStyle();
         win32_ready = ImGui_ImplWin32_Init(description.OutputWindow);
         dx11_ready = win32_ready && ImGui_ImplDX11_Init(device.Get(), device_context.Get());
         if (!dx11_ready) { ReleaseRenderer(); return false; }
         product_icon.Attach(CreateProductIcon(device.Get()));
         menu::product_icon = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(product_icon.Get()));
+        menu::card_icons.clear();
+        card_icon_views.clear();
+        if (!asset_root.empty()) {
+            for (const int id : menu::card_icon_ids) {
+                const auto path = asset_root / L"assets" / L"cards" / (std::to_wstring(id) + L".png");
+                ComPtr<ID3D11ShaderResourceView> view;
+                view.Attach(CreateIconFromFile(device.Get(), path.c_str()));
+                if (view) {
+                    menu::card_icons[id] = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(view.Get()));
+                    card_icon_views.push_back(std::move(view));
+                }
+            }
+        }
         {
             ExclusiveLock guard(routing_lock);
             if (!enabled.load()) { ReleaseRenderer(); return false; }
@@ -910,6 +933,9 @@ bool RenderBridge::Start(void (*game_callback)(void*), void (*draw_callback)(voi
     error.clear();
     if (state_->enabled.load()) { error = "The render bridge is already started"; return false; }
     state_->font = LoadFont();
+    state_->rounded_font.clear();
+    if (i18n::g_locale == i18n::Locale::ZhTw && !state_->asset_root.empty())
+        state_->rounded_font = ReadFontFile(state_->asset_root / L"assets" / L"fonts" / L"jf-openhuninn.ttf");
     state_->game_callback = game_callback;
     state_->draw_callback = draw_callback;
     state_->callback_context = context;
@@ -982,6 +1008,7 @@ void RenderBridge::Stop() noexcept {
         state_->raw_mouse_active = state_->virtual_mouse_valid = false;
         state_->menu_focused.store(false);
         state_->font.clear();
+        state_->rounded_font.clear();
     } catch (...) { state_->log(LogLevel::error, "render shutdown failed; keep the payload mapped"); }
 }
 
@@ -1003,5 +1030,6 @@ void RenderBridge::SetMenuBinding(const hotkeys::Binding& binding) noexcept {
     state_->Wake();
 }
 void RenderBridge::SetLogSink(LogSink sink) noexcept { state_->log = sink; }
+void RenderBridge::SetAssetRoot(const std::filesystem::path& runtime_root) { state_->asset_root = runtime_root; }
 
 }

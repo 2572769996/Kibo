@@ -1,3 +1,4 @@
+#include "kibo/kibo_i18n.hpp"
 #include "kibo/features/world_puzzle.hpp"
 #include "kibo/features/world_map.hpp"
 #include "kibo/il2cpp.hpp"
@@ -507,7 +508,7 @@ PuzzleSnapshot ReadSnapshot(){
             if(auto* config=Call(state->b.config,unit)){ManagedRoot config_root(Api(),config);item.type=Unbox<int>(Call(state->b.type,config));}
             try{item.name=UnitName(item.worldmap_id,scene);}catch(const std::exception&){}
             if(item.name.empty())item.name="解密 "+std::to_string(item.type)+" #"+std::to_string(item.id);
-            item.status=item.settling?"结算中":item.finished?(item.rewards_claimed?"已完成":"待领奖"):item.running?"进行中":"未开始";
+            item.status=item.settling?KT("结算中"):item.finished?(item.rewards_claimed?"已完成":KT("待领奖")):item.running?KT("进行中"):KT("未开始");
             result.items.push_back(std::move(item));
         }
         std::sort(result.items.begin(),result.items.end(),[](const auto& a,const auto& b){return a.running!=b.running?a.running:a.distance!=b.distance?a.distance<b.distance:a.id<b.id;});

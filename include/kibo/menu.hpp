@@ -2,18 +2,54 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include "kibo/menu_glyph_ranges.hpp"
+#include "kibo/kibo_i18n.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <string>
 #include <string_view>
 
 namespace kibo::menu {
 // Render-owned resource; created/released together with the ImGui device context.
 inline ImTextureID product_icon{};
+inline constexpr std::array<int, 9> card_icon_ids{1000001, 1000002, 1000003, 1000004, 1000005,
+                                               1000006, 1000007, 1000008, 1000091};
+// The renderer owns these textures and clears the IDs before releasing its device.
+inline std::map<int, ImTextureID> card_icons;
+inline ImU32 CardRarityColor(int id) {
+    switch (id) {
+    case 1000001: return IM_COL32(156, 162, 176, 255);
+    case 1000002: case 1000007: return IM_COL32(120, 200, 90, 255);
+    case 1000003: return IM_COL32(45, 205, 180, 255);
+    case 1000008: return IM_COL32(74, 150, 240, 255);
+    case 1000004: case 1000006: return IM_COL32(168, 110, 246, 255);
+    case 1000005: return IM_COL32(236, 190, 72, 255);
+    default: return IM_COL32(120, 128, 146, 255);
+    }
+}
+inline bool CardIsPrismatic(int id) { return id == 1000091; }
+inline void DrawRainbowBorder(ImDrawList* draw, ImVec2 a, ImVec2 b, float thickness) {
+    const float phase = static_cast<float>(ImGui::GetTime()) * .18f;
+    constexpr int segments = 72;
+    const float width = b.x - a.x, height = b.y - a.y;
+    const float perimeter = 2 * (width + height);
+    ImVec2 previous{};
+    for (int i = 0; i <= segments; ++i) {
+        const float distance = perimeter * i / segments;
+        ImVec2 point;
+        if (distance < width) point = {a.x + distance, a.y};
+        else if (distance < width + height) point = {b.x, a.y + distance - width};
+        else if (distance < 2 * width + height) point = {b.x - (distance - width - height), b.y};
+        else point = {a.x, b.y - (distance - 2 * width - height)};
+        if (i) draw->AddLine(previous, point,
+            ImColor::HSV(std::fmod(static_cast<float>(i) / segments + phase, 1.0f), .85f, 1.0f), thickness);
+        previous = point;
+    }
+}
 // Recovered from the original B4C10/B5EC0/B5290/B5BB0 drawing paths.
 inline constexpr ImU32 root = IM_COL32(9, 11, 15, 255);
 inline constexpr ImU32 panel = IM_COL32(16, 19, 26, 255);
@@ -82,14 +118,17 @@ inline ImFont* GetFont(Font role = Font::Body) {
     return fonts.Size >= 4 ? fonts[static_cast<int>(role)] : ImGui::GetFont();
 }
 inline void TextAt(ImVec2 position, std::string_view value, ImU32 color = text, Font role = Font::Body) {
+    value = i18n::Translate(value);
     ImGui::GetWindowDrawList()->AddText(GetFont(role), font_sizes[static_cast<int>(role)] * Scale(),
         position, Faded(color), value.data(), value.data() + value.size());
 }
 inline ImVec2 TextSize(std::string_view value, Font role = Font::Body) {
+    value = i18n::Translate(value);
     return GetFont(role)->CalcTextSizeA(font_sizes[static_cast<int>(role)] * Scale(), 100000.0f, 0.0f,
         value.data(), value.data() + value.size());
 }
 inline void SmallText(const char* value, ImU32 color = secondary) {
+    value = KT(value);
     ImGui::PushFont(GetFont(Font::Small));
     ImGui::PushStyleColor(ImGuiCol_Text, color);
     ImGui::TextWrapped("%s", value);
@@ -107,6 +146,7 @@ inline void Badge(const char* value, ImU32 color) {
     ImGui::Dummy(extent);
 }
 inline void Notice(const char* value, ImU32 color = red) {
+    value = KT(value);
     const float s = Scale();
     const auto p = ImGui::GetCursorScreenPos();
     const float width = ImGui::CalcItemWidth();
@@ -119,7 +159,18 @@ inline void Notice(const char* value, ImU32 color = red) {
     ImGui::Dummy(extent);
     ImGui::SetCursorScreenPos(Add(p, {0, extent.y + 8 * s}));
 }
+// ImGui hashes the original label after ###, so language changes preserve focus/state.
+inline const char* DisplayLabel(const char* original, char (&buffer)[1024]) {
+    // Internal labels already carry their own stable ID and are not table keys.
+    if (std::string_view(original).find("##") != std::string_view::npos) return original;
+    const char* translated = KT(original);
+    const int length = std::snprintf(buffer, sizeof(buffer), "%s###%s", translated, original);
+    return length >= 0 && length < static_cast<int>(sizeof(buffer)) ? buffer : original;
+}
+
 inline bool Button(const char* label, ImVec2 size, bool primary = true, ImU32 accent = purple) {
+    char display_label[1024];
+    label = DisplayLabel(label, display_label);
     const bool disabled_primary = primary && (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 7.0f);
     ImGui::PushStyleColor(ImGuiCol_Button, disabled_primary ? hover : primary ? accent : card);
@@ -133,6 +184,8 @@ inline bool Button(const char* label, ImVec2 size, bool primary = true, ImU32 ac
     return clicked;
 }
 inline bool ChoiceButton(const char* label, ImVec2 size, bool selected, float rounding = 7) {
+    char display_label[1024];
+    label = DisplayLabel(label, display_label);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, rounding * Scale());
     ImGui::PushStyleColor(ImGuiCol_Button, selected ? purple : field);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, selected ? purple : hover);
@@ -145,21 +198,33 @@ inline bool ChoiceButton(const char* label, ImVec2 size, bool selected, float ro
 }
 
 // The byte storage must outlive the atlas (RenderBridge::State owns it).
-inline void InstallFonts(void* bytes, int length, float rasterizer_density = 2.0f) {
-    if (!bytes || length <= 0) return;
+inline void InstallFonts(void* bytes, int length, float rasterizer_density = 2.0f,
+    void* rounded_bytes = nullptr, int rounded_length = 0) {
+    const bool traditional = i18n::g_locale == i18n::Locale::ZhTw;
+    const bool rounded = traditional && rounded_bytes && rounded_length > 0;
+    if ((!bytes || length <= 0) && !rounded) return;
     auto& io = ImGui::GetIO();
     io.Fonts->TexDesiredWidth = 4096;
+    const auto* ranges = traditional ? traditional_glyph_ranges : original_glyph_ranges;
     for (std::size_t i = 0; i < font_sizes.size(); ++i) {
         ImFontConfig config{};
         config.FontDataOwnedByAtlas = false;
-        config.OversampleH = 2;
+        // At 2x rasterizer density the rounded face does not need another
+        // horizontal sampling pass, which would double the Traditional atlas.
+        config.OversampleH = traditional ? 1 : 2;
         config.OversampleV = 1;
         config.PixelSnapH = true;
         config.RasterizerMultiply = 1.06f;
         config.RasterizerDensity = rasterizer_density;
         std::snprintf(config.Name, sizeof(config.Name), "Kibo %gpx", font_sizes[i]);
-        auto* font = io.Fonts->AddFontFromMemoryTTF(bytes, length, font_sizes[i], &config,
-            original_glyph_ranges);
+        auto* font = io.Fonts->AddFontFromMemoryTTF(rounded ? rounded_bytes : bytes,
+            rounded ? rounded_length : length, font_sizes[i], &config, ranges);
+        // Keep the existing CJK source as a merge fallback for Japanese and glyphs
+        // missing from the optional rounded face. The base face keeps its shapes.
+        if (rounded && font && bytes && length > 0) {
+            config.MergeMode = true;
+            io.Fonts->AddFontFromMemoryTTF(bytes, length, font_sizes[i], &config, ranges);
+        }
         if (i == 1 && font) io.FontDefault = font;
     }
 }
@@ -258,6 +323,7 @@ inline bool Switch(const char* id, bool& value) {
 }
 
 inline bool Slider(const char* id, float& value, float minimum, float maximum, const char* format, bool integer = false) {
+    format = KT(format);
     const float scale = Scale();
     const ImVec2 p = ImGui::GetCursorScreenPos();
     char formatted[96]{};
@@ -315,7 +381,7 @@ public:
         ImGui::PushItemWidth(width_ - 36 * Scale());
         if (title && *title) {
             ImGui::PushFont(GetFont(Font::Heading));
-            ImGui::TextUnformatted(title);
+            ImGui::TextUnformatted(KT(title));
             ImGui::PopFont();
         }
         if (subtitle && *subtitle) SmallText(subtitle, muted);

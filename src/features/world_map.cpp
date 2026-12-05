@@ -39,6 +39,7 @@ std::atomic<unsigned> in_flight{};
 std::atomic<bool> suppress{};
 std::atomic<ManagedObject*> suppression_owner{};
 struct Transfer {
+    std::uint64_t id{};
     bool active{}, has_height{}, checks_owned{}, original_check{};
     Vec3 target{}, hold{};
     float search_height{200};
@@ -47,6 +48,7 @@ struct Transfer {
     int world{};
     Root manager, component;
 } transfer;
+std::uint64_t transfer_sequence{};
 
 [[noreturn]] void Fail(std::string message) { throw std::runtime_error(std::move(message)); }
 void RequireGame() { if(!api || !api->IsGameThread()) Fail("Map teleport requires the Game dispatcher"); }
@@ -375,6 +377,7 @@ std::string Reason(std::string_view key){
     return ready?last_error:init_error;
 }
 bool Pending(){return transfer.active;}
+std::uint64_t PendingTransferId(){return transfer.active?transfer.id:0;}
 bool Set(std::string_view key,double value,std::string& error){
     error.clear();
     try{RequireGame();if(!std::isfinite(value))Fail("Map setting must be finite");}
@@ -413,6 +416,7 @@ bool GroundTeleport(double x,double y,double z,bool has_height,double search_hei
         transfer.target=target;transfer.hold={target.x,hold,target.z};transfer.has_height=has_height;
         transfer.search_height=search;transfer.world=CurrentWorld();transfer.started=GetTickCount64();transfer.frame=0;
         suppression_owner.store(transfer.component->Get(),std::memory_order_release);
+        transfer.id=++transfer_sequence;
         transfer.active=true;suppress.store(true,std::memory_order_release);
         Move(transfer.hold);last_error.clear();return true;
     }catch(const std::exception& e){
@@ -430,6 +434,11 @@ bool CancelTransfer(std::string& error){
         RestoreChecks(); // Exploration still owns its snapshot until its own release.
         last_error.clear();return true;
     } catch(const std::exception& e){last_error=error=e.what();return false;}
+}
+bool CancelTransfer(std::uint64_t transfer_id,std::string& error){
+    error.clear();
+    if(!transfer_id||transfer.id!=transfer_id)return true;
+    return CancelTransfer(error);
 }
 bool SetNoRepatriation(bool enabled,std::string& error){
     error.clear();

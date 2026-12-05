@@ -1,3 +1,4 @@
+#include "kibo/kibo_i18n.hpp"
 #include "kibo/features/story.hpp"
 #include "kibo/il2cpp.hpp"
 #include "kibo/lua_bridge.hpp"
@@ -453,7 +454,7 @@ StatusSnapshot ReadSnapshot(){
                 }
             }
         }
-        result.text=result.bulk?"连续跳过运行中":result.tutorial?"检测到教学弹窗":result.guide?"检测到操作引导":result.playing?"剧情播放中":"待机中";
+        result.text=result.bulk?KT("连续跳过运行中"):result.tutorial?KT("检测到教学弹窗"):result.guide?KT("检测到操作引导"):result.playing?KT("剧情播放中"):KT("待机中");
     }catch(const std::exception& e){result.error=e.what();}
     return result;
 }

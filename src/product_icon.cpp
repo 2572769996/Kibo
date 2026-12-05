@@ -4,10 +4,13 @@
 #include <d3d11.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 namespace kibo {
-ID3D11ShaderResourceView* CreateProductIcon(ID3D11Device* device) noexcept {
+namespace {
+ID3D11ShaderResourceView* CreateIconFromMemory(ID3D11Device* device, const BYTE* bytes, DWORD length) noexcept {
     if (!device) return nullptr;
     try {
         struct Apartment {
@@ -21,7 +24,7 @@ ID3D11ShaderResourceView* CreateProductIcon(ID3D11Device* device) noexcept {
                                     IID_PPV_ARGS(&factory)))) return nullptr;
         ComPtr<IWICStream> stream;
         if (FAILED(factory->CreateStream(&stream)) || FAILED(stream->InitializeFromMemory(
-            const_cast<BYTE*>(assets::logo_png), static_cast<DWORD>(sizeof(assets::logo_png))))) return nullptr;
+            const_cast<BYTE*>(bytes), length))) return nullptr;
         ComPtr<IWICBitmapDecoder> decoder;
         if (FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder))) return nullptr;
         ComPtr<IWICBitmapFrameDecode> frame;
@@ -46,6 +49,25 @@ ID3D11ShaderResourceView* CreateProductIcon(ID3D11Device* device) noexcept {
         ComPtr<ID3D11ShaderResourceView> view;
         if (FAILED(device->CreateShaderResourceView(texture.Get(), nullptr, &view))) return nullptr;
         return view.Detach();
+    } catch (...) { return nullptr; }
+}
+}
+
+ID3D11ShaderResourceView* CreateProductIcon(ID3D11Device* device) noexcept {
+    return CreateIconFromMemory(device, assets::logo_png, static_cast<DWORD>(sizeof(assets::logo_png)));
+}
+
+ID3D11ShaderResourceView* CreateIconFromFile(ID3D11Device* device, const wchar_t* path) noexcept {
+    if (!device || !path) return nullptr;
+    try {
+        // Decode through the same memory stream as the logo: filename decoding
+        // proved unreliable on the hooked render thread in the TW icon patch.
+        std::ifstream file{std::filesystem::path(path), std::ios::binary | std::ios::ate};
+        const std::streamoff length = file.tellg();
+        if (!file || length <= 0 || length > (64ll << 20)) return nullptr;
+        std::vector<BYTE> bytes(static_cast<std::size_t>(length));
+        if (!file.seekg(0).read(reinterpret_cast<char*>(bytes.data()), length)) return nullptr;
+        return CreateIconFromMemory(device, bytes.data(), static_cast<DWORD>(bytes.size()));
     } catch (...) { return nullptr; }
 }
 }

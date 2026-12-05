@@ -5,6 +5,7 @@
 #include <imgui.h>
 
 #include "cabbird_ui_gb2312.hpp"
+#include "traditional_glyph_ranges.inc"
 
 #include <algorithm>
 #include <array>
@@ -241,6 +242,8 @@ std::map<std::filesystem::path, std::unique_ptr<std::vector<unsigned char>>> g_f
 
 ImVector<ImWchar> g_chinese_host_ranges;
 ImVector<ImWchar> g_chinese_own_ranges;
+ImVector<ImWchar> g_traditional_host_ranges;
+ImVector<ImWchar> g_traditional_own_ranges;
 ImVector<ImWchar> g_icon_glyph_ranges;
 constexpr ImWchar kGeneralPunctuation[] = {0x2000, 0x206F, 0};
 
@@ -312,16 +315,18 @@ bool IsCabbirdFont(const ImFont& font, const float scale) noexcept {
     return std::strcmp(font.GetDebugName(), expected) == 0;
 }
 
-const ImWchar* ChineseGlyphRanges(ImFontAtlas& atlas, const bool symbol_blocks) noexcept {
+const ImWchar* ChineseGlyphRanges(ImFontAtlas& atlas, const bool symbol_blocks, const bool traditional) noexcept {
     static constexpr ImWchar symbols[]{
         0x2000, 0x206F, 0x2190, 0x21FF, 0x2460, 0x24FF,
         0x2500, 0x257F, 0x25A0, 0x25FF, 0x2600, 0x26FF, 0x2700, 0x27BF, 0};
     static constexpr ImWchar additional_ideographs[]{0x5F02, 0x73AF, 0x7570, 0x74B0};
     // Atlas sources retain these range pointers until their next rebuild.
-    auto& ranges = symbol_blocks ? g_chinese_host_ranges : g_chinese_own_ranges;
+    auto& ranges = traditional ? (symbol_blocks ? g_traditional_host_ranges : g_traditional_own_ranges)
+                               : (symbol_blocks ? g_chinese_host_ranges : g_chinese_own_ranges);
     if (ranges.empty()) {
         ImFontGlyphRangesBuilder builder;
         builder.AddRanges(atlas.GetGlyphRangesChineseSimplifiedCommon());
+        if (traditional) builder.AddRanges(kKiboTraditionalRanges);
         builder.AddRanges(symbol_blocks ? symbols : kGeneralPunctuation);
         ImWchar codepoint = 0x4E00;
         for (const ImWchar offset : kCabbirdGb2312IdeographOffsets) {
@@ -542,13 +547,15 @@ bool ConfigureCabbirdUiFontAtlas(
     return ConfigureCabbirdUiFontAtlas(runtime_root, CabbirdUiFontBake{});
 }
 
-bool PrepareCabbirdUiFontSources(const std::filesystem::path& runtime_root) noexcept {
+bool PrepareCabbirdUiFontSources(const std::filesystem::path& runtime_root, const bool traditional) noexcept {
     try {
         const auto& root = runtime_root.empty() ? g_runtime_root : runtime_root;
         const bool latin = CachedFontBytes(L"C:\\Windows\\Fonts\\segoeui.ttf", true) != nullptr;
         const bool icons = CachedFontBytes(L"C:\\Windows\\Fonts\\segmdl2.ttf", true) != nullptr;
         const bool cjk = !root.empty() && CachedFontBytes(
             root / L"assets" / L"fonts" / L"NotoSansCJKsc-Regular.ttf", true) != nullptr;
+        if (traditional && !root.empty())
+            static_cast<void>(CachedFontBytes(root / L"assets" / L"fonts" / L"jf-openhuninn.ttf", true));
         return latin && icons && cjk;
     } catch (...) {
         return false;
@@ -557,7 +564,7 @@ bool PrepareCabbirdUiFontSources(const std::filesystem::path& runtime_root) noex
 
 bool ConfigureCabbirdUiFontAtlas(
     const std::filesystem::path& runtime_root, const CabbirdUiFontBake& bake) noexcept {
-    static_cast<void>(PrepareCabbirdUiFontSources(runtime_root));
+    static_cast<void>(PrepareCabbirdUiFontSources(runtime_root, bake.traditional));
     return ConfigureCabbirdUiFontAtlasFromMemory(runtime_root, bake);
 }
 
@@ -581,9 +588,21 @@ bool ConfigureCabbirdUiFontAtlasFromMemory(
         configuration.OversampleH = 2;
         configuration.OversampleV = 1;
         SetFontName(configuration, scale);
-        ImFont* const font = AddCachedFontFromPath(*io.Fonts,
-            L"C:\\Windows\\Fonts\\segoeui.ttf",
-            kFontSizePixels * scale, configuration, nullptr);
+        const auto& effective_root = runtime_root.empty() ? g_runtime_root : runtime_root;
+        const auto* cjk_ranges = ChineseGlyphRanges(*io.Fonts, bake.symbol_blocks, bake.traditional);
+        ImFont* font = nullptr;
+        if (bake.traditional && !effective_root.empty()) {
+            configuration.PixelSnapH = true;
+            configuration.RasterizerMultiply = 1.35f;
+            font = AddCachedFontFromPath(*io.Fonts,
+                effective_root / L"assets" / L"fonts" / L"jf-openhuninn.ttf",
+                kFontSizePixels * scale, configuration, cjk_ranges);
+        }
+        if (font == nullptr) {
+            configuration.RasterizerMultiply = 1.0f;
+            font = AddCachedFontFromPath(*io.Fonts, L"C:\\Windows\\Fonts\\segoeui.ttf",
+                kFontSizePixels * scale, configuration, nullptr);
+        }
         if (io.FontDefault == nullptr && font != nullptr) {
             io.FontDefault = font;
         }
@@ -603,15 +622,13 @@ bool ConfigureCabbirdUiFontAtlasFromMemory(
         // the one that matters on the platform-host path, where nothing has pushed a
         // global -- reading only the global there silently dropped the CJK merge and
         // turned every Chinese label into box glyphs.
-        const std::filesystem::path& effective_root =
-            runtime_root.empty() ? g_runtime_root : runtime_root;
         const std::filesystem::path cjk_path =
             effective_root.empty()
                 ? std::filesystem::path{}
                 : effective_root / L"assets" / L"fonts" / L"NotoSansCJKsc-Regular.ttf";
         if (cjk_path.empty() ||
             AddCachedFontFromPath(*io.Fonts, cjk_path, kFontSizePixels * scale,
-                cjk_configuration, ChineseGlyphRanges(*io.Fonts, bake.symbol_blocks)) == nullptr) {
+                cjk_configuration, cjk_ranges) == nullptr) {
             complete = false;
         }
 

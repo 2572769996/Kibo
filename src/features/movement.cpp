@@ -704,6 +704,7 @@ int collect_target_id{};
 int collect_target_world{}, mine_collection_status{};
 bool collect_next_mine{};
 std::string mine_collection_error;
+std::uint64_t mine_transfer_id{};
 FrameWorkRequest collect_next_scan;
 Root collect_next_map;
 int collect_next_world{};
@@ -1012,6 +1013,7 @@ std::string CollectNextFromMap() {
         target={static_cast<float>(x),static_cast<float>(y),static_cast<float>(z)};
     }
     if(!world_map::GroundTeleport(target.x,target.y,target.z,true,200,error)) Fail(error);
+    if(collect_next_mine) mine_transfer_id=world_map::PendingTransferId();
     collect_target_id = selected->id;
     collect_target_world = map_world;
     collect_visited[map_world].insert(selected->id);
@@ -1419,6 +1421,9 @@ int MineCollectionStatus(std::string& error) {
 void CancelMineCollection() {
     Game();
     if(collect_next_mine) CancelCollectNext();
+    std::string error;
+    if(!world_map::CancelTransfer(mine_transfer_id,error)) Fail(error);
+    mine_transfer_id=0;
     collect_next_mine=false;mine_collection_status=0;mine_collection_error.clear();
 }
 
@@ -1601,6 +1606,7 @@ bool Stop(std::string& error) {
     SetMenuInputBlocked(false);
     if(!api) {error.clear();return true;}
     return Guard("stop",error,[&] {
+        CancelMineCollection();
         flying=speed_on=sprint_on=fps_on=fov_on=hide_ui=uid_on=esp_on=no_fade=game_speed_on=false;
         prevent_dodge_cooldown=false; prevent_fade=false; fov_override=false;uid_override=false;
         RestoreFlight(); RestoreSpeed(); RestoreFov(); RestoreFps(); RestoreTime(); RestoreUi(); RestoreUid(); pet_owner.Reset();

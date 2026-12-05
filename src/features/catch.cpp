@@ -1,4 +1,5 @@
 #include "kibo/features/catch.hpp"
+#include "kibo/kibo_i18n.hpp"
 #include "kibo/automation_process.hpp"
 #include "kibo/menu_input_guard.hpp"
 #include "kibo/features/movement.hpp"
@@ -182,6 +183,7 @@ struct State {
     int slow_ticks{};
     ULONGLONG pending_since{};
     bool goto_pending{};
+    std::uint64_t goto_transfer_id{};
     bool arrived{};
     double goto_x{}, goto_y{}, goto_z{};
     ULONGLONG goto_deadline{};
@@ -332,6 +334,24 @@ bool ParseDirective(const std::string& directive, double& x, double& y, double& 
     return true;
 }
 
+std::string DisplayWaitNote(std::string text) {
+    if (i18n::g_locale != i18n::Locale::ZhTw) return text;
+    const auto exact = i18n::Translate(text);
+    if (exact != text) return std::string(exact);
+    // Lua supplies only counts between these fixed, human-readable wait fragments.
+    // Keep its directive tokens and game data outside the translation path.
+    constexpr std::string_view fragments[]{
+        "记录点：本轮 ", " 个点完成，原地待机等待刷新",
+        "奇波数量 ", " 只，达到 ", "，本轮结束后转杀怪模式"};
+    for (const auto fragment : fragments) {
+        const auto at = text.find(fragment);
+        if (at == std::string::npos) continue;
+        const auto translated = i18n::Translate(fragment);
+        text.replace(at, fragment.size(), translated.data(), translated.size());
+    }
+    return text;
+}
+
 void SetStatus(std::string text) { S().status = std::move(text); }
 
 void RememberError(std::string text) {
@@ -347,6 +367,31 @@ bool Known(std::string_view key) {
     return std::find(std::begin(keys), std::end(keys), key) != std::end(keys);
 }
 
+void CancelCaptureTransfer() {
+    auto& self=S();
+    std::string error;
+    if(!world_map::CancelTransfer(self.goto_transfer_id,error)) Fail(error);
+    self.goto_transfer_id=0;
+    self.goto_pending=false;
+    self.goto_deadline=0;
+}
+
+void FinishMining(bool return_to_wait=false) {
+    auto& self=S();
+    movement::CancelMineCollection();
+    if(return_to_wait && self.last_spot_valid) {
+        std::string error;
+        int world{};
+        if(!game_snapshot::CurrentWorldId(*self.api,world,error)) Fail(error);
+        if(world==self.last_spot_world) {
+            Require(!world_map::Pending(),"另一个传送尚未完成，等待返航");
+            if(!movement::Teleport(self.last_spot_x,self.last_spot_y,self.last_spot_z,error))
+                Fail(error.empty()?"挖矿返航失败":error);
+        } else self.last_spot_valid=false;
+    }
+    self.mining_scanning=self.mining_active=self.mining_waiting=false;
+}
+
 bool Goto(double x, double y, double z, std::string& error) {
     auto& self = S();
     if (!world_map::Available("groundTeleport")) {
@@ -358,6 +403,7 @@ bool Goto(double x, double y, double z, std::string& error) {
     // 单次传送，参数与大世界收集页一致；不再做“采样失败再回退”的二次下发，
     // 那会在 Pending 状态下重复请求，可能把主线程卡住。
     if (!world_map::GroundTeleport(x, y, z, true, 200, error)) return false;
+    self.goto_transfer_id=world_map::PendingTransferId();
     self.goto_pending = true;
     self.arrived = false;
     self.goto_x = x;
@@ -602,7 +648,7 @@ bool RecordSpot(std::string& error) {
     spawns.push_back(Json{{"x", x}, {"y", y}, {"z", z}});
     if (!SavePoints(error)) return false;
     char text[128]{};
-    std::snprintf(text, sizeof(text), "已记录第 %d 个点（最后一个是待机点）", static_cast<int>(spawns.size()));
+    std::snprintf(text, sizeof(text), KT("已记录第 %d 个点（最后一个是待机点）"), static_cast<int>(spawns.size()));
     SetStatus(text);
     return true;
 }
@@ -627,7 +673,7 @@ bool DeleteSpot(int index) {
     std::string ignored;
     Evaluate("return __kibo_capture.resumeSweep()", ignored);
     char text[96]{};
-    std::snprintf(text, sizeof(text), "已删除第 %d 个点，剩 %d 个", index + 1, static_cast<int>(spawns.size()));
+    std::snprintf(text, sizeof(text), KT("已删除第 %d 个点，剩 %d 个"), index + 1, static_cast<int>(spawns.size()));
     SetStatus(text);
     return true;
 }
@@ -862,7 +908,9 @@ bool Set(std::string_view key, double value, std::string& error) {
         if (!disable) Require(Available(key), Reason(key));
         const bool on = value != 0;
         const int previous_mode = self.mode;
+        const int previous_selected_mode = self.selected_mode;
         if (key == "enabled") {
+            if(!on) { FinishMining(); CancelCaptureTransfer(); }
             self.enabled = on;
             if (on) self.mode = self.selected_mode;
             if (on) { std::string ignored; Evaluate("return __kibo_capture.onEnabled()", ignored); }
@@ -870,8 +918,6 @@ bool Set(std::string_view key, double value, std::string& error) {
             self.arrived = false;
             if (!on) {
                 CancelTask();
-                movement::CancelMineCollection();
-                self.mining_scanning=self.mining_active=self.mining_waiting=false;
                 self.goto_pending = false;
                 self.goto_deadline = 0;
                 std::string ignored;
@@ -887,9 +933,6 @@ bool Set(std::string_view key, double value, std::string& error) {
                 self.wait_note.clear();
             }
             if (!on) {
-                // 关闭时取消任何在途贴地传送，避免 PlayerToOutStuck 抑制残留导致角色失控。
-                std::string cancel_error;
-                world_map::CancelTransfer(cancel_error);
                 self.phase = "idle";
                 self.status.clear();
             }
@@ -949,11 +992,8 @@ bool Set(std::string_view key, double value, std::string& error) {
         else if (key == "dexRadius") self.dex_radius = std::clamp(value, 5.0, 120.0);
         else if (key == "dexWait") self.dex_wait = static_cast<int>(std::clamp(value, 1.0, 30.0));
         else if (key == "idleMine") {
+            if(!on) FinishMining(self.wait_until && (self.mining_active || self.mining_waiting || self.mining_scanning));
             self.idle_mine = on;
-            if(!on) {
-                movement::CancelMineCollection();
-                self.mining_scanning=self.mining_active=self.mining_waiting=false;
-            }
         }
         else if (key == "idleMineReturn") self.idle_mine_return = static_cast<int>(std::clamp(value, 5.0, 120.0));
         else if (key == "recordSpecialOnly") self.record_special_only = on;
@@ -964,9 +1004,9 @@ bool Set(std::string_view key, double value, std::string& error) {
         else if (key == "craftThreshold") self.craft_threshold = static_cast<int>(std::clamp(value, 0.0, 999999.0));
         else if (key == "allowUnknown") self.allow_unknown = on;
         if (self.mode != previous_mode) {
+            try { FinishMining(); CancelCaptureTransfer(); }
+            catch(...) { self.mode=previous_mode;self.selected_mode=previous_selected_mode;throw; }
             CancelTask();
-            movement::CancelMineCollection();
-            self.mining_scanning = self.mining_active = self.mining_waiting = false;
             self.mine_scanned = self.mine_exhausted = false;
             self.next_mine_at = 0;
             self.wait_until = 0;
@@ -977,7 +1017,6 @@ bool Set(std::string_view key, double value, std::string& error) {
             self.goto_pending = self.arrived = false;
             self.goto_deadline = 0;
             std::string ignored;
-            world_map::CancelTransfer(ignored);
             // A different mode starts a new route; pause/resume of the same mode keeps its preference.
             Evaluate("return __kibo_capture.setResumeTimer(false)", ignored);
             Evaluate("return __kibo_capture.stop()", ignored);
@@ -1148,7 +1187,7 @@ bool UiCommand(std::string_view action, std::string_view name, std::string& erro
                 std::snprintf(line, sizeof(line), "capture: mine test %s err=%s", ok ? "ok" : "fail", mine_error.c_str());
                 g_log(LogLevel::info, line);
             }
-            SetStatus(ok ? ("挖矿测试：" + mine_error) : ("挖矿测试失败：" + mine_error));
+            SetStatus(std::string(ok ? KT("挖矿测试：") : KT("挖矿测试失败：")) + mine_error);
             return true;
         }
         if (action == "exportSpecialRecords") {
@@ -1342,7 +1381,7 @@ void BeginTaskRetry(const std::string& outcome) {
     self.task_retry = true;
     self.task_retry_since = GetTickCount64();
     self.task_retry_at = self.task_retry_since + 60000;
-    SetStatus(outcome + "，1 分钟后重试");
+    SetStatus(outcome + KT("，1 分钟后重试"));
 }
 
 void FinishRelease(std::string outcome) {
@@ -1475,7 +1514,7 @@ void StartTask(std::string command, int kind) {
         self.releasing = false;
         self.next_retry = GetTickCount64() + 60000;
         ResetReleasePending();
-        SetStatus((kind == 0 ? "启动放生脚本失败（错误码 " : "启动制作脚本失败（错误码 ") + std::to_string(launch_error) + "）");
+        SetStatus(std::string(kind == 0 ? KT("启动放生脚本失败（错误码 ") : KT("启动制作脚本失败（错误码 ")) + std::to_string(launch_error) + "）");
         return;
     }
     g_log(LogLevel::info, std::string("capture: start task ") + (kind == 0 ? "release" : "craft"));
@@ -1525,11 +1564,10 @@ void Tick() {
     }
         // 传送在途超时保护：贴地传送会挂 PlayerToOutStuck 抑制位置校正，
         // 若传输一直不结束，角色会被“钉住”无法移动。超过 6 秒强制取消。
-        if (world_map::Pending()) {
+        if (self.goto_transfer_id && world_map::PendingTransferId()==self.goto_transfer_id) {
             if (!self.pending_since) self.pending_since = GetTickCount64();
             else if (GetTickCount64() - self.pending_since > 6000) {
-                std::string cancel_error;
-                world_map::CancelTransfer(cancel_error);
+                CancelCaptureTransfer();
                 self.pending_since = 0;
                 SetStatus("传送超时已取消");
             }
@@ -1569,14 +1607,16 @@ void Tick() {
                     const auto seconds = remaining % 60;
                     char text[320]{};
                     if (!self.wait_note.empty())
-                        std::snprintf(text, sizeof(text), "%s（剩余 %llu 分 %02llu 秒）", self.wait_note.c_str(),
+                        std::snprintf(text, sizeof(text), KT("%s（剩余 %llu 分 %02llu 秒）"), self.wait_note.c_str(),
                             static_cast<unsigned long long>(minutes), static_cast<unsigned long long>(seconds));
                     else
-                        std::snprintf(text, sizeof(text), "名单模式待机：%llu 分 %02llu 秒",
+                        std::snprintf(text, sizeof(text), KT("名单模式待机：%llu 分 %02llu 秒"),
                             static_cast<unsigned long long>(minutes), static_cast<unsigned long long>(seconds));
                     self.phase = "wait";
                     SetStatus(text);
                 }
+                if (self.mine_exhausted && (self.mining_active || self.mining_waiting || self.mining_scanning))
+                    FinishMining(true);
                 if (self.idle_mine && !self.mine_exhausted) {
                     const auto remaining_ms = self.wait_until - now;
                     if (remaining_ms > static_cast<ULONGLONG>(self.idle_mine_return + 4) * 1000) {
@@ -1606,10 +1646,10 @@ void Tick() {
                                 } else {
                                     self.next_mine_at=now+5000;
                                     if(self.mining_active) {
-                                        self.mine_exhausted=true;self.mining_active=false;
-                                        if(self.last_spot_valid) {std::string back_error;movement::Teleport(self.last_spot_x,self.last_spot_y,self.last_spot_z,back_error);}
+                                        self.mine_exhausted=true;
+                                        FinishMining(true);
                                     }
-                                    SetStatus("等待期挖矿失败："+(scan_error.empty()?"没有找到可用矿点":scan_error));
+                                    SetStatus(std::string(KT("等待期挖矿失败：")) + (scan_error.empty() ? KT("没有找到可用矿点") : scan_error));
                                 }
                             }
                         } else if (!self.mining_scanning && now >= self.next_mine_at) {
@@ -1640,11 +1680,7 @@ void Tick() {
                             } else {
                                 if (self.mining_active) {
                                     self.mine_exhausted = true;
-                                    self.mining_active = false;
-                                    if (self.last_spot_valid) {
-                                        std::string back_error;
-                                        movement::Teleport(self.last_spot_x, self.last_spot_y, self.last_spot_z, back_error);
-                                    }
+                                    FinishMining(true);
                                     SetStatus("没有可挖的矿了，返回记录点");
                                 } else {
                                     SetStatus("等待期挖矿：没有可用矿点或传送不可用");
@@ -1657,21 +1693,14 @@ void Tick() {
                             }
                         }
                     } else if (self.mining_active || self.mining_waiting || self.mining_scanning) {
-                        movement::CancelMineCollection();self.mining_scanning=false;
+                        FinishMining(true);
                         g_log(LogLevel::info, "capture: idle mine returning to last spot");
-                        self.mining_active = false;
-                        self.mining_waiting = false;
-                        if (self.last_spot_valid) {
-                            std::string back_error;
-                            movement::Teleport(self.last_spot_x, self.last_spot_y, self.last_spot_z, back_error);
-                        }
                         SetStatus("挖矿结束，返回最后一个记录点");
                     }
                 }
                 return;
             }
-            movement::CancelMineCollection();
-            self.mining_scanning = false;
+            FinishMining(self.mining_active || self.mining_waiting || self.mining_scanning);
             self.wait_until = 0;
             self.mine_scanned = false;
             self.mine_exhausted = false;
@@ -1756,7 +1785,7 @@ void Tick() {
             }
             self.phase = "travel";
             char text[96]{};
-            std::snprintf(text, sizeof(text), "前往目标 %.1f , %.1f , %.1f", x, y, z);
+            std::snprintf(text, sizeof(text), KT("前往目标 %.1f , %.1f , %.1f"), x, y, z);
             SetStatus(text);
             self.arrived = false;                  // 已消费本帧的到达标记
             return;
@@ -1790,7 +1819,7 @@ void Tick() {
             self.mining_waiting = false;
             self.mine_scanned = false;
             if (parts.size() >= 3 && !parts[2].empty()) {
-                self.wait_note = parts[2];
+                self.wait_note = DisplayWaitNote(parts[2]);
                 SetStatus(self.wait_note);
             }
             return;
@@ -1816,6 +1845,7 @@ void Tick() {
                 std::from_chars(body.data(), body.data() + split, seconds);
                 text = body.substr(split + 1);
             }
+            text = DisplayWaitNote(std::move(text));
             self.mode = 6;
             self.next_tick = 0;
             self.phase = "rescan";
@@ -1858,16 +1888,14 @@ bool Stop(std::string& error) {
     if (!self.api) return true;
     try {
         if (!self.api->IsGameThread()) { error = "停止捕捉必须在 Unity 游戏线程"; return false; }
+        FinishMining();
+        CancelCaptureTransfer();
         self.enabled = false;
         CancelTask();
-        movement::CancelMineCollection();
-        self.mining_scanning=self.mining_active=self.mining_waiting=false;
         self.goto_pending = false;
         self.arrived = false;
         std::string ignored;
         Evaluate("return __kibo_capture.stop()", ignored);
-        std::string cancel_error;
-        world_map::CancelTransfer(cancel_error);
         self.phase = "idle";
         self.status.clear();
         self.error.clear();

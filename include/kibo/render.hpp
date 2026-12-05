@@ -1,6 +1,7 @@
 #pragma once
 #include "kibo/hotkeys.hpp"
 #include "kibo/log.hpp"
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -27,6 +28,8 @@ public:
     bool MenuOwnsInput() const noexcept;
     void SetMenuBinding(const hotkeys::Binding& binding) noexcept;
     void SetLogSink(LogSink sink) noexcept;
+    // Set before Start; manual-mapped images cannot resolve their module path.
+    void SetAssetRoot(const std::filesystem::path& runtime_root);
 
 private:
     struct State;

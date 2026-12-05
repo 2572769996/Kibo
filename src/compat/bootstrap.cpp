@@ -31,6 +31,7 @@ struct Session {
         if (info.external_stop_event && !DuplicateHandle(GetCurrentProcess(), info.external_stop_event,
                 GetCurrentProcess(), &external_stop.value, SYNCHRONIZE, FALSE, 0))
             throw std::system_error(GetLastError(), std::system_category());
+        render.SetAssetRoot(runtime_root);
         application.SetRenderer(&render);
         application.SetTelemetry(&telemetry);
         application.SetStopHandler([](void* self) { static_cast<Session*>(self)->RequestStop(); }, this);

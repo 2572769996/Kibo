@@ -1,4 +1,5 @@
 #include "cabbird/i18n.hpp"
+#include "kibo/ui_locale.hpp"
 
 #include "cabbird/i18n_embedded_catalog.hpp"
 
@@ -63,17 +64,6 @@ struct ParsedCatalog final {
     std::vector<std::uint8_t> argument_masks;
     std::vector<CatalogDiagnostic> diagnostics;
 };
-
-bool StartsWithAsciiInsensitive(
-    std::string_view value, std::string_view prefix) noexcept {
-    if (value.size() < prefix.size()) return false;
-    for (std::size_t index = 0; index < prefix.size(); ++index) {
-        const auto actual = static_cast<unsigned char>(value[index]);
-        const auto expected = static_cast<unsigned char>(prefix[index]);
-        if (std::tolower(actual) != std::tolower(expected)) return false;
-    }
-    return true;
-}
 
 std::optional<std::size_t> FindMessageIndex(std::string_view key) noexcept {
     const auto iterator = std::find(kMessageKeys.begin(), kMessageKeys.end(), key);
@@ -248,49 +238,26 @@ LanguagePreferenceParseResult ParseLanguagePreference(std::string_view value) no
     if (value == "auto") return {LanguagePreference::Auto, true};
     if (value == "en-US") return {LanguagePreference::EnUs, true};
     if (value == "zh-CN") return {LanguagePreference::ZhCn, true};
+    if (value == "zh-TW") return {LanguagePreference::ZhTw, true};
     return {LanguagePreference::EnUs, false};
 }
 
 Locale ResolveLocale(
     LanguagePreference preference, std::string_view windows_locale_name) noexcept {
-    if (preference == LanguagePreference::EnUs) return Locale::EnUs;
-    if (preference == LanguagePreference::ZhCn) return Locale::ZhCn;
-
-    if ((windows_locale_name.size() == 5 &&
-            (StartsWithAsciiInsensitive(windows_locale_name, "zh-CN") ||
-             StartsWithAsciiInsensitive(windows_locale_name, "zh-SG"))) ||
-        StartsWithAsciiInsensitive(windows_locale_name, "zh-Hans")) {
-        return Locale::ZhCn;
-    }
-    return Locale::EnUs;
+    const auto name = kibo::i18n::ResolveUiLanguage(LanguagePreferenceName(preference), windows_locale_name);
+    if (name == "zh-TW") return Locale::ZhTw;
+    return name == "zh-CN" ? Locale::ZhCn : Locale::EnUs;
 }
 
 UserLocaleResolution ResolveUserLocale(LanguagePreference preference) noexcept {
-    if (preference != LanguagePreference::Auto) {
-        return {ResolveLocale(preference, {}), false};
-    }
-
-    std::array<wchar_t, LOCALE_NAME_MAX_LENGTH> locale_name{};
-    const int length = GetUserDefaultLocaleName(
-        locale_name.data(), static_cast<int>(locale_name.size()));
-    if (length <= 1) return {Locale::EnUs, true};
-
-    const int utf8_length = WideCharToMultiByte(
-        CP_UTF8, WC_ERR_INVALID_CHARS, locale_name.data(), length - 1,
-        nullptr, 0, nullptr, nullptr);
-    if (utf8_length <= 0) return {Locale::EnUs, true};
-    std::string utf8_name(static_cast<std::size_t>(utf8_length), '\0');
-    if (WideCharToMultiByte(
-            CP_UTF8, WC_ERR_INVALID_CHARS, locale_name.data(), length - 1,
-            utf8_name.data(), utf8_length, nullptr, nullptr) != utf8_length) {
-        return {Locale::EnUs, true};
-    }
-    return {ResolveLocale(preference, utf8_name), false};
+    const auto resolved = kibo::i18n::ResolveUserUiLanguage(LanguagePreferenceName(preference));
+    return {ResolveLocale(ParseLanguagePreference(resolved.name).preference, {}), resolved.query_failed};
 }
 
 std::string_view LocaleName(Locale locale) noexcept {
     switch (locale) {
     case Locale::ZhCn: return "zh-CN";
+    case Locale::ZhTw: return "zh-TW";
     case Locale::EnUs: return "en-US";
     }
     return "en-US";
@@ -300,6 +267,7 @@ std::string_view LanguagePreferenceName(LanguagePreference preference) noexcept 
     switch (preference) {
     case LanguagePreference::Auto: return "auto";
     case LanguagePreference::ZhCn: return "zh-CN";
+    case LanguagePreference::ZhTw: return "zh-TW";
     case LanguagePreference::EnUs: return "en-US";
     }
     return "en-US";

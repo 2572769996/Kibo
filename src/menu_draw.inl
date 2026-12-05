@@ -3,6 +3,7 @@
 void Application::Draw() {
     try {
         auto& state = *impl_;
+        char display_label[1024];
         if (state.gameplay_active.load(std::memory_order_acquire)) movement::Draw();
         const bool visible = !state.renderer || state.renderer->MenuVisible();
         state.ui_data_page.store(visible?state.ui_page:-1,std::memory_order_release);
@@ -10,7 +11,7 @@ void Application::Draw() {
         if (!visible) { hotkeys::CancelCapture(); return; }
 
         float preferred;
-        { std::lock_guard lock(state.mutex); preferred = std::clamp(static_cast<float>(Number(state.desired.at("app.uiScale"))), .8f, 1.5f); }
+        { std::lock_guard lock(state.mutex); preferred = std::clamp(static_cast<float>(Number(state.desired.at("app.uiScale"))), .8f, 2.0f); }
         // 低分辨率兜底：把可用空间折算进布局比例。
         // 只缩小窗口而不缩内容，会让固定行高的导航、卡片与列表挤在一起并溢出到页脚。
         const auto* viewport = ImGui::GetMainViewport();
@@ -114,7 +115,7 @@ void Application::Draw() {
                 ImGui::PushID(id);
                 ImGui::BeginDisabled(!ready_for(*feature));
                 const auto p = ImGui::GetCursorScreenPos();
-                ImGui::PushFont(menu::GetFont(menu::Font::Body)); ImGui::TextUnformatted(label); ImGui::PopFont();
+                ImGui::PushFont(menu::GetFont(menu::Font::Body)); ImGui::TextUnformatted(KT(label)); ImGui::PopFont();
                 ImGui::Dummy({0, 2});
                 if (feature->value("max", 100.0) > 1000000) {
                     double precise = Number(state.desired.at(id));
@@ -140,7 +141,7 @@ void Application::Draw() {
                 ImGui::PushID(id);
                 ImGui::BeginDisabled(!ready_for(*feature));
                 const auto p = ImGui::GetCursorScreenPos();
-                ImGui::PushFont(menu::GetFont(menu::Font::Body)); ImGui::TextUnformatted(label); ImGui::PopFont();
+                ImGui::PushFont(menu::GetFont(menu::Font::Body)); ImGui::TextUnformatted(KT(label)); ImGui::PopFont();
                 ImGui::Dummy({0, 2});
                 int value = static_cast<int>(std::lround(Number(state.desired.at(id))));
                 ImGui::SetNextItemWidth(ImGui::CalcItemWidth());
@@ -335,6 +336,7 @@ void Application::Draw() {
                 const auto p = ImGui::GetCursorScreenPos(); const float width = ImGui::GetContentRegionAvail().x;
                 const char* message = !master ? "全局总开关已关闭 · 当前全部辅助与本地换装拦截均已暂停（完全官方原版状态），打开左下角总开关即可恢复。" :
                     "剧情专注模式（防卡死）运行中 · 已自动暂停自动拾取/剧情跳过/加速/战斗/自动化/传送，仅保留移速/自由移动/换装与视觉项。";
+                message = KT(message);
                 const ImU32 color = !master ? menu::red : menu::amber;
                 const auto measured = menu::GetFont(menu::Font::Small)->CalcTextSizeA(13 * scale, width - 24 * scale, width - 24 * scale, message);
                 const ImVec2 extent{width, measured.y + 16 * scale}; auto* banner_draw = ImGui::GetWindowDrawList();
@@ -371,11 +373,11 @@ void Application::Draw() {
                         ImGui::Dummy({0, 4});
                         if (active) menu::Badge("运行中", menu::red);
                         if (boolean_value(aura, "countsKnown")) {
-                            char count[96]{}; if (active) { ImGui::SameLine(); std::snprintf(count, sizeof(count), "本次击杀 %lld 只", static_cast<long long>(kills)); }
-                            else std::snprintf(count, sizeof(count), "已关闭 · 上次击杀 %lld 只", static_cast<long long>(kills));
+                            char count[96]{}; if (active) { ImGui::SameLine(); std::snprintf(count, sizeof(count), KT("本次击杀 %lld 只"), static_cast<long long>(kills)); }
+                            else std::snprintf(count, sizeof(count), KT("已关闭 · 上次击杀 %lld 只"), static_cast<long long>(kills));
                             menu::Badge(count, active ? menu::purple : menu::secondary);
                             if (const auto protected_count = integer_value(aura, "protected"); protected_count > 0) {
-                                ImGui::SameLine(); std::snprintf(count, sizeof(count), "已保护 %lld 只闪光/异色", static_cast<long long>(protected_count)); menu::Badge(count, menu::amber);
+                                ImGui::SameLine(); std::snprintf(count, sizeof(count), KT("已保护 %lld 只闪光/异色"), static_cast<long long>(protected_count)); menu::Badge(count, menu::amber);
                             }
                         }
                     }
@@ -389,8 +391,8 @@ void Application::Draw() {
             }
             case 2: {
                 { menu::Card card("vs_fps");
-                    ImGui::PushFont(menu::GetFont(menu::Font::Heading)); ImGui::TextUnformatted("帧率"); ImGui::PopFont(); ImGui::SameLine();
-                    char fps[48]{}; std::snprintf(fps, sizeof(fps), "实时 %.0f FPS", ImGui::GetIO().Framerate); menu::Badge(fps, menu::cyan);
+                    ImGui::PushFont(menu::GetFont(menu::Font::Heading)); ImGui::TextUnformatted(KT("帧率")); ImGui::PopFont(); ImGui::SameLine();
+                    char fps[48]{}; std::snprintf(fps, sizeof(fps), KT("实时 %.0f FPS"), ImGui::GetIO().Framerate); menu::Badge(fps, menu::cyan);
                     ImGui::Dummy({0, 4});
                     toggle("movement.fpsUnlock", "解锁帧率"); toggle("movement.unlimitedFps", "无上限", false);
                     number("movement.targetFps", "帧率上限", std::get<bool>(state.desired.at("movement.unlimitedFps")) ? "无上限" : "%.0f FPS"); }
@@ -401,7 +403,7 @@ void Application::Draw() {
                     toggle("movement.espToughness", "韧性条", false); toggle("movement.espChests", "宝箱 / 星瞳探索", false);
                     toggle("movement.espItems", "采集物 / 奇波蛋", false); toggle("movement.espTeleport", "传送点（锚点 + 自定义）", false);
                     toggle("movement.espDirection", "朝向箭头", false); toggle("movement.espShiny", "闪光 / 异色奇波高亮提醒", false);
-                    if (extensions && ImGui::CollapsingHeader("更多显示设置（扩展）")) toggle("movement.espMonsters", "怪物", false); }
+                    if (extensions && ImGui::CollapsingHeader(menu::DisplayLabel("更多显示设置（扩展）", display_label))) toggle("movement.espMonsters", "怪物", false); }
                 { menu::Card card("vs_cam", "视野");
                     toggle("movement.noFade", "去虚化"); rule(4); toggle("movement.fov", "视野 FOV"); number("movement.fovValue", "FOV 角度", "%.0f", 40, 120);
                     rule(4); toggle("utility.noCamera", "屏蔽战斗大招抢镜头"); }
@@ -446,7 +448,7 @@ void Application::Draw() {
                 ImGui::Dummy({0, 6});
                 menu::SmallText("开启后直接在游戏官方界面穿戴即可，自动本地拦截发包并写入 skins.cfg，下次登录自动恢复。", menu::muted);
                 const auto* dorm = find("world.unlockDormSkins");
-                if (extensions && ImGui::CollapsingHeader("更多外观设置（扩展）")) {
+                if (extensions && ImGui::CollapsingHeader(menu::DisplayLabel("更多外观设置（扩展）", display_label))) {
                     action("world.restoreWardrobe", "恢复主角装扮", false, 0, false);
                     if (dorm && state.states.at("world.unlockDormSkins").available && std::get<bool>(state.desired.at("world.unlockDormSkins"))) {
                         ImGui::BeginDisabled(!state.GateAllows(*dorm, state.desired)); world_dorm::Draw(); ImGui::EndDisabled();
@@ -460,7 +462,7 @@ void Application::Draw() {
                     const auto& heroes = snapshot("heroes"); const auto total = integer_value(heroes, "total"), unlocked = integer_value(heroes, "unlocked");
                     if (boolean_value(heroes, "countsKnown") && (total > 0 || unlocked > 0)) {
                         ImGui::Dummy({0, 6}); char count[128]{};
-                        std::snprintf(count, sizeof(count), "角色 %lld（已有 %lld · 解锁 %lld）", static_cast<long long>(total), static_cast<long long>(integer_value(heroes, "owned")), static_cast<long long>(unlocked));
+                        std::snprintf(count, sizeof(count), KT("角色 %lld（已有 %lld · 解锁 %lld）"), static_cast<long long>(total), static_cast<long long>(integer_value(heroes, "owned")), static_cast<long long>(unlocked));
                         menu::Badge(count, unlocked > 0 ? menu::green : menu::cyan);
                     }
                     if (std::get<bool>(state.desired.at("world.unlockAllHeroes"))) {
@@ -482,7 +484,7 @@ void Application::Draw() {
                     const bool bulk = boolean_value(story, "bulk");
                     if (boolean_value(story, "ready")) {
                         const auto stuck = integer_value(story, "stuckSeconds", -1);
-                        if (stuck >= 5) { char text[128]{}; std::snprintf(text, sizeof(text), "疑似卡住 (%lld 秒) · 建议点下方脱困", static_cast<long long>(stuck)); menu::Badge(text, menu::red); }
+                        if (stuck >= 5) { char text[128]{}; std::snprintf(text, sizeof(text), KT("疑似卡住 (%lld 秒) · 建议点下方脱困"), static_cast<long long>(stuck)); menu::Badge(text, menu::red); }
                         else if (bulk) menu::Badge("连续跳过运行中", menu::cyan);
                         else if (boolean_value(story, "tutorial")) menu::Badge("检测到教学弹窗", menu::amber);
                         else if (boolean_value(story, "guide")) menu::Badge("检测到操作引导", menu::amber);
@@ -504,7 +506,7 @@ void Application::Draw() {
                     ImGui::SameLine(0, 6 * scale); binding("story.storyUnstuck", false, 78);
                     ImGui::Dummy({0, 6}); action_button("tasks.rescue", "卡任务强制自救（刷新丢失物件并补推）", {292 * scale, 30 * scale}, false);
                     ImGui::SameLine(0, 6 * scale); binding("tasks.rescue", false, 78);
-                    if (extensions && ImGui::CollapsingHeader("更多教学操作（扩展）")) {
+                    if (extensions && ImGui::CollapsingHeader(menu::DisplayLabel("更多教学操作（扩展）", display_label))) {
                         toggle("story.autoTutorial", "自动关闭教学"); action("story.closeTutorial", "关闭教学", false); action("story.dismissOverlays", "解除剧情遮罩", false);
                     }
                 }
@@ -534,29 +536,29 @@ void Application::Draw() {
                     } else {
                         char summary[256]{};
                         std::snprintf(summary, sizeof(summary),
-                            "星结道具 %lld（%s）· 持有 %lld · 全图奇波点位 %lld · 采样 %.1f 秒前",
+                            KT("星结道具 %lld（%s）· 持有 %lld · 全图奇波点位 %lld · 采样 %.1f 秒前"),
                             static_cast<long long>(ballId),
-                            catching.value("ballSource", std::string()) == "manual" ? "手动" :
-                            catching.value("ballSource", std::string()) == "current" ? "游戏当前" :
-                            catching.value("ballSource", std::string()) == "registry" ? "注册表上次" : "未取得",
+                            catching.value("ballSource", std::string()) == "manual" ? KT("手动") :
+                            catching.value("ballSource", std::string()) == "current" ? KT("游戏当前") :
+                            catching.value("ballSource", std::string()) == "registry" ? KT("注册表上次") : KT("未取得"),
                             static_cast<long long>(ballCount),
                             static_cast<long long>(pointCount), pointsAge);
                         menu::SmallText(summary, menu::secondary);
                         char phase[192]{};
-                        std::snprintf(phase, sizeof(phase), "阶段 %s · 模式 %s · 贴地传送%s",
+                        std::snprintf(phase, sizeof(phase), KT("阶段 %s · 模式 %s · 贴地传送%s"),
                             catching.value("phase", std::string("idle")).c_str(),
-                            catching.value("mode", std::string("near")) == "map" ? "指定全图" : "附近",
-                            world_map::Available("groundTeleport") ? "可用" : "不可用");
+                            catching.value("mode", std::string("near")) == "map" ? KT("指定全图") : "附近",
+                            world_map::Available("groundTeleport") ? KT("可用") : KT("不可用"));
                         menu::SmallText(phase, menu::muted);
                         if (catching.contains("target") && catching["target"].is_object()) {
                             const auto& target = catching["target"];
                             char aim[192]{};
                             if (target.contains("dex") && target["dex"].is_number_integer())
-                                std::snprintf(aim, sizeof(aim), "当前目标 %s · 已抓 %lld / %d",
+                                std::snprintf(aim, sizeof(aim), KT("当前目标 %s · 已抓 %lld / %d"),
                                     target.value("name", std::string("?")).c_str(),
                                     static_cast<long long>(target["dex"].get<std::int64_t>()), dexLimit);
                             else
-                                std::snprintf(aim, sizeof(aim), "当前目标 %s · 图鉴次数未知",
+                                std::snprintf(aim, sizeof(aim), KT("当前目标 %s · 图鉴次数未知"),
                                     target.value("name", std::string("?")).c_str());
                             menu::SmallText(aim, menu::cyan);
                         }
@@ -564,36 +566,70 @@ void Application::Draw() {
                     if (catchReady && catching.contains("balls") && catching["balls"].is_array() && !catching["balls"].empty()) {
                         menu::SmallText("背包星结卡（点击设为手动卡）：", menu::muted);
                         {
-                            // 按卡片宽度自动换行，卡多也不会挤出边界。
-                            const float chipHeight = 22 * scale;
-                            const float gap = 6 * scale;
-                            const float limit = card.Width();
+                            // Missing images remain usable as text buttons with the same rarity/selection frames.
+                            auto* card_draw = ImGui::GetWindowDrawList();
+                            const float gap = 8 * scale;
+                            const float limit = std::max(1.0f, card.Width());
                             const auto origin2 = ImGui::GetCursorScreenPos();
-                            float x = 0.0f, y = 0.0f;
+                            auto current = static_cast<long long>(Number(state.desired.at("catch.ball")));
+                            float x = 0.0f, y = 0.0f, rowHeight = 0.0f;
                             int ballIndex = 0;
                             for (const auto& ball : catching["balls"]) {
                                 if (!ball.is_object()) continue;
                                 const auto id = integer_value(ball, "id");
                                 const auto count = integer_value(ball, "count");
+                                const auto icon = menu::card_icons.find(static_cast<int>(id));
+                                const bool hasIcon = icon != menu::card_icons.end() && icon->second;
                                 char chip[128]{};
                                 const auto ballName = ball.value("name", std::string());
                                 if (ballName.empty())
-                                    std::snprintf(chip, sizeof(chip), "星结卡 %lld ×%lld", static_cast<long long>(id), static_cast<long long>(count));
+                                    std::snprintf(chip, sizeof(chip), KT("星结卡 %lld ×%lld"), static_cast<long long>(id), static_cast<long long>(count));
                                 else
-                                    std::snprintf(chip, sizeof(chip), "%s ×%lld", ballName.c_str(), static_cast<long long>(count));
-                                const float chipWidth = std::min(limit, ImGui::CalcTextSize(chip).x + 22 * scale);
-                                if (x > 0.0f && x + chipWidth > limit) { x = 0.0f; y += chipHeight + gap; }
-                                ImGui::SetCursorScreenPos(menu::Add(origin2, {x, y}));
+                                    std::snprintf(chip, sizeof(chip), "%s ×%lld", KT(ballName.c_str()), static_cast<long long>(count));
+                                const float chipWidth = std::min(limit, hasIcon ? 76 * scale : ImGui::CalcTextSize(chip).x + 22 * scale);
+                                const float chipHeight = (hasIcon ? 88 : 26) * scale;
+                                if (x > 0.0f && x + chipWidth > limit) { x = 0.0f; y += rowHeight + gap; rowHeight = 0.0f; }
+                                const ImVec2 a = menu::Add(origin2, {x, y});
+                                const ImVec2 b = menu::Add(a, {chipWidth, chipHeight});
+                                ImGui::SetCursorScreenPos(a);
                                 ImGui::PushID(900 + ballIndex++);
-                                if (menu::Button(chip, {chipWidth, chipHeight}, false)) {
+                                if (menu::Button("##card", {chipWidth, chipHeight}, false)) {
                                     state.desired.at("catch.ball") = static_cast<double>(id);
+                                    current = static_cast<long long>(id);
                                     changed();
                                 }
-                                if (ImGui::IsItemHovered()) ImGui::SetTooltip("道具 ID %lld", static_cast<long long>(id));
+                                const bool selected = current == static_cast<long long>(id);
+                                const float thickness = (selected ? 3 : 2) * scale;
+                                if (menu::CardIsPrismatic(static_cast<int>(id))) menu::DrawRainbowBorder(card_draw, a, b, thickness);
+                                else card_draw->AddRect(a, b, menu::CardRarityColor(static_cast<int>(id)), 6 * scale, 0, thickness);
+                                if (selected) card_draw->AddRect(menu::Add(a, {2 * scale, 2 * scale}),
+                                    menu::Add(b, {-2 * scale, -2 * scale}), menu::text, 5 * scale, 0, scale);
+                                if (hasIcon) {
+                                    const float side = std::max(1.0f, std::min(54 * scale, chipWidth - 12 * scale));
+                                    const ImVec2 image = menu::Add(a, {(chipWidth - side) * .5f, 5 * scale});
+                                    card_draw->AddImage(icon->second, image, menu::Add(image, {side, side}));
+                                    char quantity[32]{};
+                                    std::snprintf(quantity, sizeof(quantity), "×%lld", static_cast<long long>(count));
+                                    const auto quantitySize = ImGui::CalcTextSize(quantity);
+                                    const ImVec2 quantityAt{b.x - quantitySize.x - 5 * scale, a.y + 62 * scale - quantitySize.y};
+                                    card_draw->AddRectFilled(menu::Add(quantityAt, {-3 * scale, -scale}),
+                                        menu::Add(quantityAt, {quantitySize.x + 3 * scale, quantitySize.y + scale}), IM_COL32(0, 0, 0, 150), 3 * scale);
+                                    card_draw->AddText(quantityAt, menu::text, quantity);
+                                }
+                                const auto label = hasIcon ? (ballName.empty() ? std::to_string(id) : std::string(KT(ballName.c_str()))) : std::string(chip);
+                                const float labelTop = a.y + (hasIcon ? 62 * scale : 0);
+                                const auto labelSize = ImGui::CalcTextSize(label.c_str());
+                                ImGui::PushClipRect({a.x, labelTop}, b, true);
+                                card_draw->AddText({a.x + (chipWidth - labelSize.x) * .5f,
+                                    labelTop + (b.y - labelTop - labelSize.y) * .5f}, selected ? menu::text : menu::secondary, label.c_str());
+                                ImGui::PopClipRect();
+                                if (ImGui::IsItemHovered()) ImGui::SetTooltip(KT("%s · 道具 ID %lld · 持有 %lld"), KT(ballName.c_str()),
+                                    static_cast<long long>(id), static_cast<long long>(count));
                                 ImGui::PopID();
                                 x += chipWidth + gap;
+                                rowHeight = std::max(rowHeight, chipHeight);
                             }
-                            ImGui::SetCursorScreenPos(menu::Add(origin2, {0, y + chipHeight + gap}));
+                            ImGui::SetCursorScreenPos(menu::Add(origin2, {0, y + rowHeight + gap}));
                         }
                     }
 
@@ -602,27 +638,27 @@ void Application::Draw() {
                         const auto& stats = catching["stats"];
                         const auto last = stats.value("last", std::string());
                         char line[320]{};
-                        std::snprintf(line, sizeof(line), "捕捉：尝试 %lld · 成功 %lld · 失败 %lld%s%s",
+                        std::snprintf(line, sizeof(line), KT("捕捉：尝试 %lld · 成功 %lld · 失败 %lld%s%s"),
                             static_cast<long long>(integer_value(stats, "attempt")),
                             static_cast<long long>(integer_value(stats, "ok")),
                             static_cast<long long>(integer_value(stats, "fail")),
-                            last.empty() ? "" : " · 最近失败：", last.c_str());
+                            last.empty() ? "" : KT(" · 最近失败："), last.c_str());
                         menu::SmallText(line, integer_value(stats, "fail") > 0 ? menu::amber : menu::muted);
                         {
                             const auto tpCount = integer_value(catching, "tpCount");
                             char tp[96]{};
-                            std::snprintf(tp, sizeof(tp), "已传送点位 %lld 个 · 已秒杀 %lld 只",
+                            std::snprintf(tp, sizeof(tp), KT("已传送点位 %lld 个 · 已秒杀 %lld 只"),
                                 static_cast<long long>(tpCount),
                                 static_cast<long long>(integer_value(catching, "killCount")));
                             menu::SmallText(tp, menu::muted);
                         }
                         const auto specialText = catching.value("special", std::string());
                         if (!specialText.empty()) {
-                            menu::SmallText(("特殊捕获：" + specialText).c_str(), menu::cyan);
+                            menu::SmallText((KT("特殊捕获：") + specialText).c_str(), menu::cyan);
                         }
                     }
                     if (pointCount == 0 && !pointsError.empty()) {
-                        const std::string text = "全图点位为空：" + pointsError;
+                        const std::string text = KT("全图点位为空：") + pointsError;
                         menu::SmallText(text.c_str(), menu::amber);
                     }
                     if (!failureText.empty()) menu::SmallText(failureText.c_str(), menu::amber);
@@ -755,13 +791,13 @@ void Application::Draw() {
                         if (menu::Button("复制诊断信息（剪贴板）", {card.Width(), 28 * scale}, false)) {
                             // 一键把状态卡里的全部信息拼成可直接粘贴的文本
                             std::string text;
-                            text += "==== Kibo 捕捉诊断 ====\n";
-                            text += "版本 " + std::string(kibo::product::version) + "\n";
-                            text += "阶段 " + catching.value("phase", std::string("idle")) +
-                                    " · 模式 " + catching.value("mode", std::string("near")) + "\n";
+                            text += KT("==== Kibo 捕捉诊断 ====\n");
+                            text += KT("版本 ") + std::string(kibo::product::version) + "\n";
+                            text += KT("阶段 ") + catching.value("phase", std::string("idle")) +
+                                    KT(" · 模式 ") + catching.value("mode", std::string("near")) + "\n";
                             char line[512]{};
                             std::snprintf(line, sizeof(line),
-                                "星结卡 %lld (%s) 持有 %lld · 点位 %lld/%lld 奇波类 (全部分类 %lld, 采样 %.1f 秒前)\n",
+                                KT("星结卡 %lld (%s) 持有 %lld · 点位 %lld/%lld 奇波类 (全部分类 %lld, 采样 %.1f 秒前)\n"),
                                 static_cast<long long>(ballId), catching.value("ballSource", std::string("none")).c_str(),
                                 static_cast<long long>(ballCount), static_cast<long long>(pointCount),
                                 static_cast<long long>(integer_value(catching, "pointsGroup")),
@@ -770,37 +806,37 @@ void Application::Draw() {
                                 const auto& target = catching["target"];
                                 const bool isPoint = target.value("kind", std::string()) == "point";
                                 if (isPoint)
-                                    std::snprintf(line, sizeof(line), "当前目标 %s（刷新点，未锁定实体）\n",
+                                    std::snprintf(line, sizeof(line), KT("当前目标 %s（刷新点，未锁定实体）\n"),
                                         target.value("name", std::string("?")).c_str());
                                 else
-                                    std::snprintf(line, sizeof(line), "当前目标 %s · 已抓 %lld / %d\n",
+                                    std::snprintf(line, sizeof(line), KT("当前目标 %s · 已抓 %lld / %d\n"),
                                         target.value("name", std::string("?")).c_str(),
                                         static_cast<long long>(integer_value(target, "dex")), dexLimit);
                                 text += line;
                             }
-                            std::snprintf(line, sizeof(line), "统计 尝试 %lld 成功 %lld 失败 %lld · 最近失败：%s\n",
+                            std::snprintf(line, sizeof(line), KT("统计 尝试 %lld 成功 %lld 失败 %lld · 最近失败：%s\n"),
                                 static_cast<long long>(integer_value(catching.value("stats", Json::object()), "attempt")),
                                 static_cast<long long>(integer_value(catching.value("stats", Json::object()), "ok")),
                                 static_cast<long long>(integer_value(catching.value("stats", Json::object()), "fail")),
                                 catching.value("stats", Json::object()).value("last", std::string("")).c_str());
                             text += line;
                             if (catching.contains("balls") && catching["balls"].is_array()) {
-                                text += "背包星结卡 ";
+                                text += KT("背包星结卡 ");
                                 for (const auto& ball : catching["balls"]) {
                                     if (!ball.is_object()) continue;
                                     std::snprintf(line, sizeof(line), "%lld(%s)x%lld ",
                                         static_cast<long long>(integer_value(ball, "id")),
-                                        ball.value("name", std::string("?")).c_str(),
+                                        KT(ball.value("name", std::string("?")).c_str()),
                                         static_cast<long long>(integer_value(ball, "count")));
                                     text += line;
                                 }
                                 text += "\n";
                             }
                             if (catching.contains("probe")) {
-                                text += "探测 " + catching.value("probe", std::string("")) + "\n";
+                                text += KT("探测 ") + catching.value("probe", std::string("")) + "\n";
                             }
                             if (catching.contains("history") && catching["history"].is_array()) {
-                                text += "历史 ";
+                                text += KT("历史 ");
                                 for (const auto& item : catching["history"]) {
                                     if (item.is_string()) { text += item.get<std::string>() + " | "; continue; }
                                     if (!item.is_object()) continue;
@@ -810,13 +846,13 @@ void Application::Draw() {
                                         static_cast<long long>(integer_value(item, "before")),
                                         static_cast<long long>(integer_value(item, "after")),
                                         item.value("ok", false) ? "ok" : "fail",
-                                        item.value("ballName", std::string("")).c_str());
+                                        KT(item.value("ballName", std::string("")).c_str()));
                                     text += line;
                                 }
                                 text += "\n";
                             }
                             if (catching.contains("log") && catching["log"].is_array()) {
-                                text += "日志 ";
+                                text += KT("日志 ");
                                 for (const auto& item : catching["log"]) if (item.is_string()) text += item.get<std::string>() + " | ";
                                 text += "\n";
                             }
@@ -887,7 +923,7 @@ void Application::Draw() {
                     }
                     if (catchReady) {
                         char line[160]{};
-                        std::snprintf(line, sizeof(line), "当前世界 %lld 个点（最后一个是待机点）",
+                        std::snprintf(line, sizeof(line), KT("当前世界 %lld 个点（最后一个是待机点）"),
                             static_cast<long long>(integer_value(catching, "spotSpawns")));
                         menu::SmallText(line, menu::secondary);
                         if (catching.contains("spotList") && catching["spotList"].is_array() && !catching["spotList"].empty()) {
@@ -956,7 +992,7 @@ void Application::Draw() {
                     toggle("catch.verifyCapture", "抓到后确认真的进了图鉴", false);
                     if (catchReady) {
                         char line[160]{};
-                        std::snprintf(line, sizeof(line), "当前世界 %lld 个点（最后一个是待机点）",
+                        std::snprintf(line, sizeof(line), KT("当前世界 %lld 个点（最后一个是待机点）"),
                             static_cast<long long>(integer_value(catching, "spotSpawns")));
                         menu::SmallText(line, menu::secondary);
                         if (catching.contains("spotList") && catching["spotList"].is_array() && !catching["spotList"].empty()) {
@@ -1003,12 +1039,12 @@ void Application::Draw() {
                             const bool boss = boolean_value(row, "boss");
                             if (boss) menu::SmallText("[BOSS]", menu::amber); else menu::SmallText("[奇波]", menu::blue);
                             ImGui::SameLine();
-                            ImGui::TextUnformatted(name.empty() ? "未识别奇波" : name.c_str());
+                            ImGui::TextUnformatted(name.empty() ? KT("未识别奇波") : name.c_str());
                             if (row.contains("dex") && row["dex"].is_number_integer()) {
                                 const auto caught = row["dex"].get<std::int64_t>();
                                 char counted[96]{};
                                 if (caught >= dexLimit)
-                                    std::snprintf(counted, sizeof(counted), "已抓 %lld / %d · 已满不传送", static_cast<long long>(caught), dexLimit);
+                                    std::snprintf(counted, sizeof(counted), KT("已抓 %lld / %d · 已满不传送"), static_cast<long long>(caught), dexLimit);
                                 else if (caught <= 0)
                                     std::snprintf(counted, sizeof(counted), "已抓 0 / %d · 未捕捉", dexLimit);
                                 else
@@ -1017,8 +1053,8 @@ void Application::Draw() {
                                 menu::SmallText(counted, caught >= dexLimit ? menu::muted : (caught <= 0 ? menu::secondary : menu::green));
                                 if (ImGui::IsItemHovered()) {
                                     const auto source = row.value("dexSrc", std::string());
-                                    ImGui::SetTooltip("图鉴数据源：%s · petId %lld · 实体 %lld",
-                                        source.empty() ? "未知" : source.c_str(),
+                                    ImGui::SetTooltip(KT("图鉴数据源：%s · petId %lld · 实体 %lld"),
+                                        source.empty() ? KT("未知") : source.c_str(),
                                         static_cast<long long>(integer_value(row, "petId")),
                                         static_cast<long long>(integer_value(row, "entityId")));
                                 }
@@ -1066,7 +1102,7 @@ void Application::Draw() {
                     }
                     static std::array<char, 64> catch_name{};
                     ImGui::SetNextItemWidth(card.Width() - 78 * scale);
-                    ImGui::InputTextWithHint("##ctname", "手动输入奇波完整名称（如 苗鸡）", catch_name.data(), catch_name.size());
+                    ImGui::InputTextWithHint("##ctname", KT("手动输入奇波完整名称（如 苗鸡）"), catch_name.data(), catch_name.size());
                     ImGui::SameLine();
                     ImGui::BeginDisabled(catch_name[0] == '\0');
                     if (menu::Button("添加", {68 * scale, 28 * scale})) {
@@ -1092,7 +1128,7 @@ void Application::Draw() {
                         std::snprintf(line, sizeof(line), "%s  %.0f m  %s",
                             point.value("name", std::string("?")).c_str(),
                             point.value("dist", 0.0),
-                            point.value("visited", false) ? "已传送" : "待传送");
+                            point.value("visited", false) ? KT("已传送") : KT("待传送"));
                         menu::SmallText(line, point.value("visited", false) ? menu::muted : menu::cyan);
                     }
                     ImGui::EndChild();
@@ -1161,8 +1197,8 @@ void Application::Draw() {
                                 t.c_str(), special.empty() ? "" : "\u2605", name.c_str(),
                                 static_cast<int>(integer_value(item, "before")),
                                 static_cast<int>(integer_value(item, "after")),
-                                ok ? "\u6210\u529f" : "\u5931\u8d25",
-                                ballName.empty() ? ("\u5361" + std::to_string(integer_value(item, "ball"))).c_str() : ballName.c_str());
+                                ok ? KT("\u6210\u529f") : KT("\u5931\u8d25"),
+                                ballName.empty() ? ("\u5361" + std::to_string(integer_value(item, "ball"))).c_str() : KT(ballName.c_str()));
                             ImU32 color = ok ? menu::green : menu::amber;
                             if (!special.empty()) color = menu::cyan;
                             menu::SmallText(line, color);
@@ -1201,7 +1237,7 @@ void Application::Draw() {
                             std::snprintf(text, sizeof(text), "X %.1f   Z %.1f", point.value("x", 0.0), point.value("z", 0.0));
                             menu::SmallText(text);
                         } else {
-                            const auto reason = point.value("error", std::string("请先打开游戏大地图"));
+                            const auto reason = point.value("error", std::string(KT("请先打开游戏大地图")));
                             menu::SmallText(reason.c_str(), menu::muted);
                         }
                     }
@@ -1240,7 +1276,7 @@ void Application::Draw() {
                                 const auto scene = integer_value(point, "scene"); const bool other_world = world > 0 && scene > 0 && scene != world;
                                 std::string name = point.value("name", std::string()); if (name.empty()) name = file.value("name", id);
                                 ImGui::PushStyleColor(ImGuiCol_Text, other_world ? menu::muted : menu::text); ImGui::TextUnformatted(name.c_str()); ImGui::PopStyleColor();
-                                if (other_world) { ImGui::SameLine(); char scene_text[32]{}; std::snprintf(scene_text, sizeof(scene_text), "图%lld", static_cast<long long>(scene)); menu::SmallText(scene_text, menu::muted); }
+                                if (other_world) { ImGui::SameLine(); char scene_text[32]{}; std::snprintf(scene_text, sizeof(scene_text), KT("图%lld"), static_cast<long long>(scene)); menu::SmallText(scene_text, menu::muted); }
                                 ImGui::SameLine(); char coordinates[96]{}; std::snprintf(coordinates, sizeof(coordinates), "%.1f, %.1f, %.1f", point.value("x", 0.0), point.value("y", 0.0), point.value("z", 0.0)); menu::SmallText(coordinates, menu::muted);
                                 ImGui::SetCursorScreenPos(menu::Add(p, {width - 90 * scale, 0}));
                                 ImGui::BeginDisabled(!connected); if (menu::Button("传送", {56 * scale, 24 * scale})) state.ui_commands.push_back({{"type", "teleportPoints"}, {"action", "teleport"}, {"id", id}, {"point", i}}); ImGui::EndDisabled();
@@ -1251,7 +1287,7 @@ void Application::Draw() {
                             ImGui::PopID();
                         }
                         ImGui::SetNextItemWidth(card.Width() - 216 * scale);
-                        ImGui::InputTextWithHint("##name", "名称", state.ui_teleport_name.data(), state.ui_teleport_name.size()); ImGui::SameLine(0, 8 * scale);
+                        ImGui::InputTextWithHint("##name", KT("名称"), state.ui_teleport_name.data(), state.ui_teleport_name.size()); ImGui::SameLine(0, 8 * scale);
                         ImGui::BeginDisabled(!state.ui_position_valid);
                         if (menu::Button("保存当前坐标", {130 * scale, 30 * scale})) state.ui_commands.push_back({{"type", "teleportPoints"}, {"action", "save"}, {"name", state.ui_teleport_name[0] ? state.ui_teleport_name.data() : "未命名"}});
                         ImGui::EndDisabled(); ImGui::SameLine(0, 8 * scale);
@@ -1263,7 +1299,7 @@ void Application::Draw() {
                         const auto p = ImGui::GetCursorScreenPos(); const float button_width = card.Width() > 212 * scale ? card.Width() - 100 * scale : 160 * scale;
                         action_button("tasks.teleport", "瞬移到任务目标", {button_width, 34 * scale}); ImGui::SetCursorScreenPos(menu::Add(p, {button_width + 8 * scale, 0})); binding("tasks.teleport", false, 92);
                         ImGui::SetCursorScreenPos(menu::Add(p, {0, 43 * scale}));
-                        if (extensions && ImGui::CollapsingHeader("任务推进（扩展）")) {
+                        if (extensions && ImGui::CollapsingHeader(menu::DisplayLabel("任务推进（扩展）", display_label))) {
                             action("tasks.begin", "推进当前任务目标", false); action("tasks.stop", "停止任务推进", false); action("tasks.findPosition", "查询任务位置", false);
                         }
                     }
@@ -1273,7 +1309,7 @@ void Application::Draw() {
             case 8: {
                 { menu::Card card("pet_catalog", "奇波图鉴");
                     ImGui::SetNextItemWidth(142 * scale);
-                    ImGui::InputInt("奇波 ID", &state.ui_catalog_id, 0);
+                    ImGui::InputInt(menu::DisplayLabel("奇波 ID", display_label), &state.ui_catalog_id, 0);
                     ImGui::SameLine(0, 8 * scale);
                     ImGui::BeginDisabled(!connected || state.ui_catalog_id <= 0);
                     if (menu::Button("查询捕捉次数", {130 * scale, 30 * scale}))
@@ -1314,7 +1350,7 @@ void Application::Draw() {
                             }
                         }
                         ImGui::Dummy({0, 4});
-                        ImGui::PushFont(menu::GetFont(menu::Font::Body)); ImGui::TextUnformatted("时间点"); ImGui::PopFont(); ImGui::Dummy({0, 2});
+                        ImGui::PushFont(menu::GetFont(menu::Font::Body)); ImGui::TextUnformatted(KT("时间点")); ImGui::PopFont(); ImGui::Dummy({0, 2});
                         float hours = minutes / 60.0f; char formatted[24]{}; std::snprintf(formatted, sizeof(formatted), "%02d:%02d", minutes / 60, minutes % 60);
                         if (menu::Slider("##time", hours, 0, 23.95f, formatted)) { state.desired.at("utility.timeMinutes") = static_cast<double>(std::clamp(static_cast<int>(hours * 60 + .5f), 0, 1439)); changed(); }
                         ImGui::Dummy({0, 6});
@@ -1337,7 +1373,7 @@ void Application::Draw() {
                         else if (note == "no_bait") { label = "鱼饵不足，已自动停止"; color = menu::amber; }
                         else if (note == "bait_mismatch") { label = "当前鱼饵不匹配钓点"; color = menu::amber; }
                         menu::Badge(label, color);
-                        if (caught > 0) { char count[64]{}; std::snprintf(count, sizeof(count), "本次已钓 %lld 条", static_cast<long long>(caught)); ImGui::SameLine(); menu::Badge(count, menu::green); }
+                        if (caught > 0) { char count[64]{}; std::snprintf(count, sizeof(count), KT("本次已钓 %lld 条"), static_cast<long long>(caught)); ImGui::SameLine(); menu::Badge(count, menu::green); }
                     }
                 }
                 { menu::Card card("wd_explore", "地图探索与一键日常");
@@ -1359,7 +1395,7 @@ void Application::Draw() {
                         const auto phase = std::clamp<std::int64_t>(integer_value(explore, "phase"), 0, 4); menu::Badge(phases[phase], menu::purple);
                         if (explore.contains("done") && explore["done"].is_number() && explore.contains("total") && explore["total"].is_number()) {
                             char progress[96]{}; const auto skipped = integer_value(explore, "skipped");
-                            if (skipped > 0) std::snprintf(progress, sizeof(progress), "%lld / %lld（跳过 %lld）", static_cast<long long>(integer_value(explore, "done")), static_cast<long long>(integer_value(explore, "total")), static_cast<long long>(skipped));
+                            if (skipped > 0) std::snprintf(progress, sizeof(progress), KT("%lld / %lld（跳过 %lld）"), static_cast<long long>(integer_value(explore, "done")), static_cast<long long>(integer_value(explore, "total")), static_cast<long long>(skipped));
                             else std::snprintf(progress, sizeof(progress), "%lld / %lld", static_cast<long long>(integer_value(explore, "done")), static_cast<long long>(integer_value(explore, "total")));
                             ImGui::SameLine(); menu::Badge(progress, menu::amber);
                         }
@@ -1370,7 +1406,7 @@ void Application::Draw() {
                         const int count = reward_count;
                             if (status_shown) ImGui::SameLine();
                             if (!count) menu::Badge("暂无可领奖励", menu::secondary);
-                            else { const auto note = reward_output.substr(separator + 1); const auto label = std::string("已领 ") + std::to_string(count) + " 项" + (note.empty() ? "" : " · " + note); menu::Badge(label.c_str(), menu::green); }
+                            else { const auto note = reward_output.substr(separator + 1); const auto label = std::string(KT("已领 ")) + std::to_string(count) + KT(" 项") + (note.empty() ? "" : " · " + note); menu::Badge(label.c_str(), menu::green); }
                     }
                     rule(6); number("exploration.stepDelay", "每站间隔（防风控）", "%.1f s", .8f, 6);
                     constexpr const char* ids[]{"exploration.waypoints", "exploration.oculus", "exploration.chests", "exploration.puzzles", "exploration.books", "exploration.autoClaim"};
@@ -1395,7 +1431,7 @@ void Application::Draw() {
                     const auto p = ImGui::GetCursorScreenPos(); const float width = (card.Width() - 36 * scale) / 4;
                     for (int i = 0; i < 8; ++i) { ImGui::SetCursorScreenPos(menu::Add(p, {(width + 12 * scale) * (i % 4), 34 * scale * (i / 4)})); toggle(ids[i], labels[i], false, width); }
                     ImGui::SetCursorScreenPos(menu::Add(p, {0, 68 * scale}));
-                    if (extensions && ImGui::CollapsingHeader("更多拾取设置（扩展）")) { toggle("pickup.items", "地图采集物", false); number("pickup.maxSends", "每轮交互数", "%.0f"); } }
+                    if (extensions && ImGui::CollapsingHeader(menu::DisplayLabel("更多拾取设置（扩展）", display_label))) { toggle("pickup.items", "地图采集物", false); number("pickup.maxSends", "每轮交互数", "%.0f"); } }
                 { menu::Card card("wd_puzzle", "大世界自动解密");
                     action_button("world.puzzleSolve", "一键解密附近", {126 * scale, 30 * scale}); ImGui::SameLine(0, 6 * scale); binding("world.puzzleSolve", false, 86); ImGui::SameLine();
                     action_button("world.puzzleList", "刷新附近", {88 * scale, 30 * scale}, false); ImGui::SameLine(); action_button("world.puzzleClearAttempts", "重置跳过", {88 * scale, 30 * scale}, false);
@@ -1432,7 +1468,7 @@ void Application::Draw() {
                         }
                         ImGui::EndChild();
                     }
-                    if (extensions && ImGui::CollapsingHeader("更多解密操作（扩展）")) {
+                    if (extensions && ImGui::CollapsingHeader(menu::DisplayLabel("更多解密操作（扩展）", display_label))) {
                         action("world.puzzleCancel", "取消待结算解密", false); number("world.puzzleId", "玩法 ID", "%.0f");
                         action("world.puzzleSolveId", "结算指定玩法 ID", false); number("world.puzzleWorldmapId", "地图对象 ID", "%.0f");
                         action("world.puzzleSolveWorldmap", "结算指定地图对象或附近玩法", false); action("world.puzzleClaimNearby", "领取附近奖励", false);
@@ -1447,18 +1483,18 @@ void Application::Draw() {
                     toggle("world.homeAutoReplant", "家园自动播种", false); ImGui::Dummy({0, 4}); toggle("world.homeAutoRanch", "牧场自动拾取", false); ImGui::Dummy({0, 4});
                     toggle("world.homeAutoCollect", "建筑自动收取", false); ImGui::Dummy({0, 4}); toggle("pickup.home", "家园物件拾取", false); rule(8);
                     action_button("world.homeCollectNow", "一键收取全部产出", {152 * scale, 30 * scale}); ImGui::SameLine(); action_button("world.homeFarmNow", "一键播种 / 浇水 / 收获", {168 * scale, 30 * scale}, false);
-                    if (extensions && ImGui::CollapsingHeader("更多播种操作（扩展）")) action("home.plantInventory", "用库存最多的种子播种", false); }
+                    if (extensions && ImGui::CollapsingHeader(menu::DisplayLabel("更多播种操作（扩展）", display_label))) action("home.plantInventory", "用库存最多的种子播种", false); }
                 { menu::Card card("hm_timers", "农田与建筑生产倒计时"); const auto& home = snapshot("home");
                     bool farm_shown = false;
                     if (home.contains("farmGrowing") && home["farmGrowing"].is_number() && home.contains("farmNeedsWater") && home["farmNeedsWater"].is_number() && home.contains("farmReady") && home["farmReady"].is_number() && home.contains("farmEmpty") && home["farmEmpty"].is_number()) {
-                        char counts[160]{}; std::snprintf(counts, sizeof(counts), "农田：生长 %d · 需水 %d · 可收 %d · 空地 %d",
+                        char counts[160]{}; std::snprintf(counts, sizeof(counts), KT("农田：生长 %d · 需水 %d · 可收 %d · 空地 %d"),
                             home["farmGrowing"].get<int>(), home["farmNeedsWater"].get<int>(), home["farmReady"].get<int>(), home["farmEmpty"].get<int>()); menu::Badge(counts, home["farmReady"].get<int>() > 0 ? menu::green : menu::cyan); farm_shown = true;
                     }
                     const auto now_unix = menu::UnixNow();
                     if (const auto finish = integer_value(home, "farmNextUnix"); finish > 0) {
-                        if (farm_shown) ImGui::SameLine(); const auto label = std::string("最近成熟 ") + menu::Countdown(finish - now_unix); menu::Badge(label.c_str(), menu::purple);
+                        if (farm_shown) ImGui::SameLine(); const auto label = std::string(KT("最近成熟 ")) + menu::Countdown(finish - now_unix); menu::Badge(label.c_str(), menu::purple);
                     }
-                    if (home.contains("ranchDrops") && home["ranchDrops"].is_number() && home.contains("eggs") && home["eggs"].is_number() && (home["ranchDrops"].get<int>() > 0 || home["eggs"].get<int>() > 0)) { ImGui::Dummy({0, 6}); char counts[80]{}; std::snprintf(counts, sizeof(counts), "牧场掉落 %d · 奇波蛋 %d", home["ranchDrops"].get<int>(), home["eggs"].get<int>()); menu::Badge(counts, menu::green); }
+                    if (home.contains("ranchDrops") && home["ranchDrops"].is_number() && home.contains("eggs") && home["eggs"].is_number() && (home["ranchDrops"].get<int>() > 0 || home["eggs"].get<int>() > 0)) { ImGui::Dummy({0, 6}); char counts[80]{}; std::snprintf(counts, sizeof(counts), KT("牧场掉落 %d · 奇波蛋 %d"), home["ranchDrops"].get<int>(), home["eggs"].get<int>()); menu::Badge(counts, menu::green); }
                     status_text("home");
                     if (home.contains("production") && home["production"].is_array()) {
                         rule(8);
