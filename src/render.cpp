@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <limits>
 #include <mutex>
+#include <string_view>
 #include <vector>
 
 namespace kibo {
@@ -750,7 +751,13 @@ struct RenderBridge::State {
         DXGI_SWAP_CHAIN_DESC description{};
         if (FAILED(swap->GetDesc(&description)) || !description.OutputWindow || !IsWindow(description.OutputWindow)) return false;
         DWORD process{};
-        if (!GetWindowThreadProcessId(description.OutputWindow, &process) || process != GetCurrentProcessId()) return false;
+        const DWORD window_thread = GetWindowThreadProcessId(description.OutputWindow, &process);
+        if (!window_thread || process != GetCurrentProcessId()) return false;
+        // Present hooks also see same-process overlays. Only Unity's game window
+        // may own our renderer and the game-thread callback dispatch.
+        wchar_t class_name[256]{};
+        if (!GetClassNameW(description.OutputWindow, class_name, static_cast<int>(std::size(class_name))) ||
+            std::wstring_view(class_name) != L"UnityWndClass") return false;
         if (FAILED(swap->GetDevice(IID_PPV_ARGS(device.ReleaseAndGetAddressOf())))) return false;
         device->GetImmediateContext(device_context.ReleaseAndGetAddressOf());
         chain = swap;
@@ -794,6 +801,9 @@ struct RenderBridge::State {
             ready.store(true);
             PublishMenuRequest();
         }
+        log(LogLevel::info, "Renderer bound to Unity game window: hwnd=" +
+            std::to_string(reinterpret_cast<std::uintptr_t>(description.OutputWindow)) +
+            " owner_thread=" + std::to_string(window_thread));
         return true;
     }
 
